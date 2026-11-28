@@ -1,4 +1,5 @@
 import "./style.css";
+import { buildLocalStoryboard, normalizeStoryboard, createAnimatedRenderer } from "./animation.js";
 
 const state = {
   assets: [],
@@ -25,18 +26,46 @@ const state = {
   conveyorReleased: false,
   backgroundVideoAnalysisPromise: null,
   subtitlesOn: true,
-  subtitleColor: "#ffffff"
+  subtitleColor: "#ffffff",
+  quality: "smooth",
+  durationAuto: true,
+  animStyle: "neon",
+  aiImages: true,
+  imageAI: null,
+  storyboard: null,
+  sceneImages: []
 };
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+
+// ---- spoken-text hygiene -------------------------------------------------
+// The old UI kept the placeholder "تبلیغ شما" in a hidden field and sent it to the
+// AI / fallback script as the brand name, so it was read aloud again and again.
+const GENERIC_BRAND = /^(تبلیغ\s*(شما|جدید)|آگهی\s*شما|your\s*ad(vertisement)?|new\s*ad|advertisement|ad)$/i;
+function brandName() {
+  const v = ($("#brand")?.value || "").trim();
+  return GENERIC_BRAND.test(v) ? "" : v;
+}
+function sanitizeSpoken(text) {
+  let s = String(text || "");
+  s = s.replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[[^\]\n]{0,160}\]/g, " ")
+    .replace(/[*_#>`~|]+/g, " ")
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/^[ \t]*(?:[-•–]|\d+[.)])[ \t]+/gm, "");
+  const label = "(?:تبلیغ\\s*شما|تبلیغ\\s*جدید|آگهی\\s*شما|your\\s+ad(?:vertisement)?|voice[- ]?over(?:\\s+script)?|script)";
+  s = s.replace(new RegExp("(^|[.!?؟؛\\n])\\s*" + label + "\\s*[:：\\-–—.،,]\\s*", "giu"), "$1 ");
+  return s.replace(/\s*\n\s*/g, " ").replace(/[ \t]{2,}/g, " ").trim();
+}
+function isRtlLang() { return ["fa", "ps", "ar", "ur"].includes(state.language); }
 
 const copy = {
   fa: {
     dir: "rtl", langName: "فارسی", brandPlaceholder: "مثلاً بازارک",
     descPlaceholder: "محصول، خدمات، سایت یا اپلیکیشن را توضیح بده. چه مشکلی را حل می‌کند و مهم‌ترین مزیت آن چیست؟",
     ready: "آماده برای ساخت", analyze: "در حال تحلیل اطلاعات و رسانه‌ها...", script: "در حال نوشتن سناریوی تبلیغاتی...",
-    voice: "در حال ساخت گویندگی حرفه‌ای...", render: "در حال ساخت و رندر ویدئو...", done: "تبلیغ شما آماده است 🎉",
+    voice: "در حال ساخت گویندگی حرفه‌ای...", render: "در حال ساخت و رندر ویدئو...", done: "ویدئوی شما آماده است 🎉",
     missing: "توضیحات محصول یا خدمات را وارد کنید.", fallback: "سناریوی داخلی آماده شد؛ برای تولید AI، کلید OpenRouter را بررسی کنید.",
     voiceFallback: "گویندگی آنلاین در دسترس نبود؛ از صدای مرورگر استفاده می‌شود.", voiceReady: "گویندگی حرفه‌ای آماده شد ✓",
     mediaReady: "رسانه‌ها آماده شدند", noMedia: "بدون رسانه؛ ویدئو با کارت‌های متنی ساخته می‌شود.",
@@ -114,14 +143,32 @@ function renderShell() {
         <section class="setup card">
           <div class="section-head"><div><small>مرحله ۱</small><h2>اطلاعات تبلیغ</h2></div><span class="step-state">شروع سریع</span></div>
 
-          <input id="brand" type="hidden" value="تبلیغ شما">
+          <input id="brand" type="hidden" value="">
           <div class="field focus-core"><label>درباره محصول یا خدمات <b>*</b></label><textarea id="desc" placeholder="چه چیزی می‌فروشی یا چه خدمتی ارائه می‌کنی؟ مزیت اصلی، مخاطب و راه ارتباطی را بنویس..."></textarea><div class="hint">اگر توضیحات کوتاه باشد، AI آن را متناسب با زمان ویدئو حرفه‌ای‌تر می‌کند.</div></div>
 
           <div class="quick-grid focus-core">
             <div class="field"><label>زبان تبلیغ</label><select id="lang">
               <option value="en">English</option><option value="ar">العربية</option><option value="tr">Türkçe</option><option value="ur">اردو</option><option value="hi">हिन्दी</option><option value="fa">فارسی</option><option value="ps">پښتو</option><option value="ru">Русский</option><option value="es">Español</option><option value="fr">Français</option><option value="de">Deutsch</option><option value="id">Bahasa Indonesia</option><option value="uz">O‘zbekcha</option>
             </select></div>
-            <div class="field"><label>مدت</label><select id="duration"><option value="15">15 ثانیه</option><option value="30">30 ثانیه</option><option value="45">45 ثانیه</option><option value="60">60 ثانیه</option><option value="90">90 ثانیه</option><option value="120">2 دقیقه</option><option value="180">3 دقیقه</option><option value="240">4 دقیقه</option><option value="300">5 دقیقه</option></select></div>
+            <div class="field"><label>مدت</label><select id="duration"><option value="auto" selected>خودکار (به‌اندازهٔ متن)</option><option value="15">15 ثانیه</option><option value="30">30 ثانیه</option><option value="45">45 ثانیه</option><option value="60">60 ثانیه</option><option value="90">90 ثانیه</option><option value="120">2 دقیقه</option><option value="180">3 دقیقه</option><option value="240">4 دقیقه</option><option value="300">5 دقیقه</option></select></div>
+          </div>
+
+          <div class="field focus-core output-type-field">
+            <div class="field-title"><label>نوع تولید</label><span id="outputTypeState">تبلیغ با رسانه‌های من</span></div>
+            <div class="seg-grid">
+              <button type="button" class="seg-opt active" data-output-type="media">🎬 تبلیغ با عکس و ویدئوی من<small>رسانه‌های خودت + گویندگی</small></button>
+              <button type="button" class="seg-opt" data-output-type="animation">🎞️ ویدئو و انیمیشن از روی متن<small>فقط توضیحات را بنویس</small></button>
+            </div>
+            <div id="animOptions" class="anim-options" hidden>
+              <div class="hint">AI از روی توضیحاتت استوری‌بورد می‌سازد، صحنه‌های متحرک و تصویر طراحی می‌کند و همان متن را گویندگی می‌کند. اگر عکس هم اضافه کنی، پس‌زمینهٔ صحنه‌ها می‌شود.</div>
+              <div class="seg-grid">
+                <button type="button" class="seg-opt active" data-anim-style="neon">نئون سینمایی</button>
+                <button type="button" class="seg-opt" data-anim-style="aurora">شفق گرادیان</button>
+                <button type="button" class="seg-opt" data-anim-style="clean">مینیمال روشن</button>
+                <button type="button" class="seg-opt" data-anim-style="pop">رنگی و شاد</button>
+              </div>
+              <label class="anim-toggle"><input type="checkbox" id="aiImagesToggle" checked><span>تصویرسازی هوشمند برای هر صحنه<small id="aiImagesNote">در حال بررسی سرویس تصویر...</small></span></label>
+            </div>
           </div>
 
           <div class="field creation-mode-field focus-script">
@@ -179,6 +226,14 @@ function renderShell() {
               <button type="button" class="sub-color" data-sub-color="#39ff88" style="background:#39ff88" aria-label="سبز"></button>
               <button type="button" class="sub-color" data-sub-color="#ff4d8d" style="background:#ff4d8d" aria-label="صورتی"></button>
               <button type="button" class="sub-color" data-sub-color="#ff8a1f" style="background:#ff8a1f" aria-label="نارنجی"></button>
+            </div>
+          </div>
+
+          <div class="field focus-studio-only quality-field">
+            <div class="field-title"><label>کیفیت خروجی</label><span id="qualityState">روان · 720p</span></div>
+            <div class="seg-grid">
+              <button type="button" class="seg-opt active" data-quality="smooth">روان · 720p<small>پیشنهادی؛ بدون لگ در گوشی</small></button>
+              <button type="button" class="seg-opt" data-quality="hd">کیفیت بالا · 1080p<small>برای گوشی/کامپیوتر قوی</small></button>
             </div>
           </div>
 
@@ -861,7 +916,7 @@ async function analyzeUploadedVideo(options = {}) {
       log("همکاری موازی فعال شد: Gemini + OpenRouter + Groq همزمان کار می‌کنند.", "info");
       const baseBody = {
         frames: captured.frames,
-        brand: $("#brand")?.value.trim() || "",
+        brand: brandName(),
         description: $("#desc")?.value.trim() || "",
         language: state.language,
         duration: String(state.duration),
@@ -1014,7 +1069,7 @@ async function analyzeUploadedVideo(options = {}) {
         fileName: fileInfoCurrent.fileName || fileName,
         fileUri: fileInfoCurrent.fileUri || fileInfo.fileUri,
         mimeType: fileInfoCurrent.mimeType || fileInfo.mimeType || mimeType,
-        brand: $("#brand")?.value.trim() || "",
+        brand: brandName(),
         description: $("#desc")?.value.trim() || "",
         language: state.language,
         duration: String(state.duration),
@@ -1033,7 +1088,7 @@ async function analyzeUploadedVideo(options = {}) {
       if (size <= 20 * 1024 * 1024) {
         const inlineForm = new FormData();
         inlineForm.append("video", video, video.name || "site-demo.mp4");
-        inlineForm.append("brand", $("#brand")?.value.trim() || "");
+        inlineForm.append("brand", brandName());
         inlineForm.append("description", $("#desc")?.value.trim() || "");
         inlineForm.append("language", state.language);
         inlineForm.append("duration", String(state.duration));
@@ -1241,10 +1296,15 @@ async function analyzeUploadedVideo(options = {}) {
 }
 
 function fallbackScript(brand, desc) {
-  if ((state.scriptMode === "manual" || state.scriptMode === "hybrid") && state.customScript) return state.customScript;
-  if (state.language === "en") return `${brand}. ${desc}. Discover a simpler way to get what you need. Try ${brand} today and take the next step.`;
-  if (state.language === "ps") return `${brand}. ${desc}. د خپلو اړتیاوو لپاره اسانه لاره پیدا کړئ. ${brand} همدا اوس تجربه کړئ او خپل بل ګام واخلئ.`;
-  return `${brand}. ${desc}. راهی ساده برای رسیدن به نیازت پیدا کن. همین امروز ${brand} را تجربه کن و قدم بعدی را بردار.`;
+  // Used only when no AI answers in time. It must say ONLY what the description says:
+  // no brand label, no generic ad filler, no invented call to action.
+  if ((state.scriptMode === "manual" || state.scriptMode === "hybrid") && state.customScript) return sanitizeSpoken(state.customScript);
+  let t = sanitizeSpoken(desc);
+  if (!t) return "";
+  if (state.language !== "en") t = t.replace(/,/g, "،");
+  t = t.replace(/\s+([،.!?؟؛])/g, "$1");
+  if (!/[.!?؟]$/.test(t)) t += ".";
+  return t;
 }
 
 function assetPreview() {
@@ -1288,7 +1348,8 @@ $("#videoAnalysisBtn").onclick = async () => {
 };
 $("#music").onchange = e => { const f = e.target.files[0]; $("#musicName").textContent = f ? f.name : "اختیاری"; };
 $("#lang").onchange = e => { state.language = e.target.value; setDir(); $("#brand").placeholder = t("brandPlaceholder"); $("#desc").placeholder = t("descPlaceholder"); };
-$("#duration").onchange = e => state.duration = +e.target.value;
+$("#duration").onchange = e => { if (e.target.value === "auto") { state.durationAuto = true; state.duration = 30; } else { state.durationAuto = false; state.duration = +e.target.value; } };
+state.duration = 30;
 $("#brandColor").oninput = e => { state.brandColor = e.target.value; $("#colorHex").textContent = e.target.value.toUpperCase(); document.documentElement.style.setProperty("--brand", e.target.value); };
 
 function updatePlatformUI() {
@@ -1335,8 +1396,41 @@ function bindSubtitleControls() {
   apply();
 }
 
+function bindStudioOptions() {
+  const apply = () => {
+    const anim = state.buildMode === "animation";
+    $$(".seg-opt[data-output-type]").forEach(b => { const on = (b.dataset.outputType === "animation") === anim; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+    $$(".seg-opt[data-anim-style]").forEach(b => b.classList.toggle("active", b.dataset.animStyle === state.animStyle));
+    $$(".seg-opt[data-quality]").forEach(b => b.classList.toggle("active", b.dataset.quality === state.quality));
+    const box = $("#animOptions"); if (box) box.hidden = !anim;
+    const lbl = $("#outputTypeState"); if (lbl) lbl.textContent = anim ? "ویدئو و انیمیشن از متن" : "تبلیغ با رسانه‌های من";
+    const q = $("#qualityState"); if (q) q.textContent = state.quality === "hd" ? "کیفیت بالا · 1080p" : "روان · 720p";
+    if (anim && $("#scriptBtn")) $("#scriptBtn").textContent = "🎞️ ساخت ویدئوی انیمیشنی با AI";
+  };
+  $$(".seg-opt[data-output-type]").forEach(b => {
+    b.onclick = e => {
+      e.preventDefault();
+      state.buildMode = b.dataset.outputType === "animation" ? "animation" : "pro";
+      state.scriptMode = "ai";
+      $$(".creation-mode[data-build-mode]").forEach(x => x.classList.toggle("active", x.dataset.buildMode === state.buildMode));
+      updateBuildModeUI(); apply();
+      log(state.buildMode === "animation" ? "حالت «ویدئو و انیمیشن از روی متن» فعال شد." : "حالت تبلیغ با رسانه‌های خودت فعال شد.", "success");
+    };
+  });
+  $$(".seg-opt[data-anim-style]").forEach(b => { b.onclick = e => { e.preventDefault(); state.animStyle = b.dataset.animStyle; apply(); }; });
+  $$(".seg-opt[data-quality]").forEach(b => { b.onclick = e => { e.preventDefault(); state.quality = b.dataset.quality; apply(); }; });
+  const tg = $("#aiImagesToggle"); if (tg) tg.onchange = () => { state.aiImages = tg.checked; };
+  apply();
+  fetch("/api/health", { cache: "no-store" }).then(r => r.json()).then(h => {
+    state.imageAI = !!h?.imageAIConfigured;
+    const n = $("#aiImagesNote");
+    if (n) n.textContent = state.imageAI ? "برای هر صحنه یک تصویر AI ساخته می‌شود (چند ثانیه بیشتر)." : "فعلاً سرویس تصویر فعال نیست (Workers AI با نام AI یا GEMINI_API_KEY لازم است)؛ از طراحی متحرک داخلی استفاده می‌شود.";
+  }).catch(() => { const n = $("#aiImagesNote"); if (n) n.textContent = "اگر سرویس تصویر فعال نباشد، طراحی متحرک داخلی جایگزین می‌شود."; });
+}
+
 function bindChoiceControls() {
   bindSubtitleControls();
+  bindStudioOptions();
   // Bind directly to each button. This is intentionally not delegated from document:
   // on some Android WebViews/browsers a delegated click can be swallowed when cards
   // contain nested text/inline elements. Direct handlers make every choice reliable.
@@ -1447,7 +1541,7 @@ $("#demoBtn").onclick = () => {
 
 $("#scriptBtn").onclick = async () => {
   if (state.busy) return;
-  const brand = $("#brand").value.trim(), desc = $("#desc").value.trim();
+  const brand = brandName(), desc = $("#desc").value.trim();
   const customScript = $("#customScript").value.trim();
   state.customScript = customScript;
   if ((state.scriptMode !== "manual" && !desc) || ((state.scriptMode === "manual" || state.scriptMode === "hybrid") && !customScript)) {
@@ -1462,7 +1556,7 @@ $("#scriptBtn").onclick = async () => {
   let stopConveyorWatchdog = () => {};
   try {
     stopConveyorWatchdog = startConveyorWatchdog();
-    setStage(0); setProgress(8, "اطلاعات", t("analyze")); log(`شروع پروژه «${brand}» با ${state.assets.length} رسانه.`); await wait(250);
+    setStage(0); setProgress(8, "اطلاعات", t("analyze")); log(brand ? `شروع پروژه «${brand}» با ${state.assets.length} رسانه.` : `شروع پروژه با ${state.assets.length} رسانه.`); await wait(250);
     if (state.assets.length) log(t("mediaReady"), "success"); else log(t("noMedia"));
 
     let videoAnalysis = state.videoAnalysis;
@@ -1475,10 +1569,10 @@ $("#scriptBtn").onclick = async () => {
       const earlyTargetWords = targetWordsForDuration(state.duration);
       earlyScriptPoolPromise = api("/api/ai/work-pool", {
         brand, description: desc, customScript: state.scriptMode === "hybrid" ? customScript : "",
-        scriptMode: state.scriptMode, language: state.language, duration: state.duration,
+        scriptMode: state.scriptMode, language: state.language, duration: state.duration, auto: state.durationAuto,
         targetWords: earlyTargetWords, phase: "script",
         analysis: { summary: "", facts: [], scenes: [], script: "" }
-      }, 15000).then(pool => {
+      }, 45000).then(pool => {
         if (pool?.script) {
           log(`⚡ مسیر سناریوی سریع آماده شد؛ ${Array.isArray(pool.providers) ? pool.providers.length : 1} AI همزمان روی متن اولیه کار کردند.`, "success");
           return pool;
@@ -1528,7 +1622,7 @@ $("#scriptBtn").onclick = async () => {
     // Stage 01 is now genuinely complete before stage 02 becomes active.
     state.conveyorReleased = true;
     setStage(0, "done");
-    setStage(1); setProgress(22, "سناریو", state.scriptMode === "manual" ? "سناریوی اختصاصی تو آماده می‌شود." : state.scriptMode === "hybrid" ? "AI سناریوی تو را حرفه‌ای‌تر و منسجم‌تر می‌کند؛ تحویل حداکثر ۸۰۰ms." : "سناریو با تحویل سریع AI ساخته می‌شود؛ AIهای دیگر همزمان در پس‌زمینه کار می‌کنند.");
+    setStage(1); setProgress(22, "سناریو", state.scriptMode === "manual" ? "سناریوی اختصاصی تو آماده می‌شود." : state.scriptMode === "hybrid" ? "AI سناریوی تو را حرفه‌ای‌تر و منسجم‌تر می‌کند؛ AI منتظر می‌ماند تا متن واقعی آماده شود." : "AI توضیحاتت را اصلاح می‌کند و فقط همان مطلب را به متن گویندگی تبدیل می‌کند.");
     let j;
     let productionPlanPromise = null;
     if (state.scriptMode === "manual") {
@@ -1555,10 +1649,10 @@ $("#scriptBtn").onclick = async () => {
 
       let contextualPoolPromise = null;
       try {
-        log("🚀 AI CONVEYOR: Gemini + Groq + OpenRouter + AI Work Pool همزمان ادامه دارند؛ مرحله سناریو حداکثر ۸۰۰ms گیت دارد.", "info");
+        log("🚀 چند AI همزمان روی سناریو کار می‌کنند؛ اولین پاسخ معتبر استفاده می‌شود.", "info");
         contextualPoolPromise = api("/api/ai/work-pool", {
           brand, description: desc, customScript: state.scriptMode === "hybrid" ? customScript : "",
-          scriptMode: state.scriptMode, language: state.language, duration: state.duration,
+          scriptMode: state.scriptMode, language: state.language, duration: state.duration, auto: state.durationAuto,
           targetWords, phase: "script",
           analysis: {
             summary: currentAnalysis.summary || "",
@@ -1566,30 +1660,28 @@ $("#scriptBtn").onclick = async () => {
             scenes: Array.isArray(currentAnalysis.scenes) ? currentAnalysis.scenes : [],
             script: currentAnalysis.script || ""
           }
-        }, 12000).catch(() => null);
+        }, 45000).catch(() => null);
 
         const analyzedScript = String(currentAnalysis.script || "").trim();
         if (analyzedScript) {
           j = { script: analyzedScript, fallback: false, provider: currentAnalysis.providers?.[0] || "video-analysis" };
           log("⚡ سناریوی استخراج‌شده از ویدئو فوراً وارد گویندگی شد؛ AIهای دیگر همزمان در پس‌زمینه ادامه می‌دهند.", "success");
         } else {
-          // IMPORTANT: Promise.race includes a hard timer. Even if both API
-          // requests hang forever, this branch exits in <=800ms.
-          const handoff = await Promise.race([
-            contextualPoolPromise,
-            earlyScriptPoolPromise || Promise.resolve(null),
-            wait(800).then(() => ({ __handoffTimeout: true }))
-          ]);
+          // Wait for the FIRST AI that really returns a script (not just the first promise
+          // to settle). The old 800 ms gate almost always timed out, so the generic filler
+          // text (with the placeholder brand) was voiced instead of the real script.
+          setProgress(30, "سناریو", "AI توضیحاتت را اصلاح و حرفه‌ای‌تر می‌کند...");
+          const handoff = await firstUsablePool([contextualPoolPromise, earlyScriptPoolPromise].filter(Boolean), 45000);
           if (handoff?.script) {
             j = { script: String(handoff.script).trim(), fallback: false, provider: handoff.provider || "ai-work-pool" };
-            log(`⚡ سناریوی AI تحویل شد؛ ${Array.isArray(handoff.providers) ? handoff.providers.length : 1} موتور درگیر بودند.`, "success");
+            log(`✓ سناریو از روی توضیحات تو و بدون افزودن محتوای اضافه آماده شد (${handoff.provider || "AI"}).`, "success");
           } else {
-            j = { script: fallbackScript(brand, desc), fallback: true, provider: "verified-draft" };
-            log("⚡ تایمر ۸۰۰ms فعال شد؛ سناریوی تأییدشده وارد گویندگی شد و AIهای کندتر بدون توقف ادامه می‌دهند.", "info");
+            j = { script: fallbackScript(brand, desc), fallback: true, provider: "description" };
+            log("هیچ AI به‌موقع پاسخ نداد؛ همان توضیحات خودت (پاک‌سازی‌شده و بدون افزودهٔ اضافه) گویندگی می‌شود.", "info");
           }
         }
       } catch (poolError) {
-        j = { script: fallbackScript(brand, desc), fallback: true, provider: "verified-draft" };
+        j = { script: fallbackScript(brand, desc), fallback: true, provider: "description" };
         log(`AI Script Pool پاسخ نداد؛ خط تولید فوراً با پیش‌نویس تأییدشده ادامه یافت. ${String(poolError?.message || poolError)}`, "info");
       }
 
@@ -1597,12 +1689,12 @@ $("#scriptBtn").onclick = async () => {
       // previously an accidental hidden gate after the fast pool timed out.
       // Any late AI script is used for the next background planning pass.
     }
-    state.script = j.script || fallbackScript(brand, desc);
+    state.script = sanitizeSpoken(j.script || fallbackScript(brand, desc));
     $("#scriptEditor").value = state.script; $("#scriptEditor").disabled = false; $("#editScript").disabled = false;
     updateScriptMeta(state.script, j.provider || (j.fallback ? "داخلی" : "AI"));
     const expectedWords = targetWordsForDuration(state.duration);
     const actualWords = state.script.trim().split(/\s+/).filter(Boolean).length;
-    log(`${actualWords} کلمه برای ویدئوی ${Math.round(state.duration / 60) >= 1 ? `${Math.round(state.duration / 60)} دقیقه` : `${state.duration} ثانیه`} آماده شد؛ هدف تقریبی ${expectedWords} کلمه است.`, actualWords >= Math.round(expectedWords * 0.72) ? "success" : "info");
+    if (state.durationAuto) log(`${actualWords} کلمه؛ طول ویدئو به‌اندازهٔ همین متن تنظیم می‌شود.`, "success"); else log(`${actualWords} کلمه برای ویدئوی ${Math.round(state.duration / 60) >= 1 ? `${Math.round(state.duration / 60)} دقیقه` : `${state.duration} ثانیه`} آماده شد؛ هدف تقریبی ${expectedWords} کلمه است.`, actualWords >= Math.round(expectedWords * 0.72) ? "success" : "info");
     log(state.scriptMode === "manual" ? "سناریوی اختصاصی آماده شد." : state.scriptMode === "hybrid" ? "سناریو با همکاری کاربر و AI آماده شد." : (j.fallback ? t("fallback") : "سناریوی هوشمند با موفقیت دریافت شد."), j.fallback ? "info" : "success");
 
     // While ElevenLabs is speaking, the visual/QA specialists keep working.
@@ -1626,6 +1718,7 @@ $("#scriptBtn").onclick = async () => {
     setProgress(40, "سناریو آماده", "سناریو تأیید شد؛ بدون انتظار برای AI دیگر وارد گویندگی می‌شویم.");
     log("مرحله سناریو با موفقیت کامل شد و تیک خورد.", "success");
 
+    const animPromise = state.buildMode === "animation" ? prepareAnimation() : null;
     setStage(2);
     const stopVoiceProgress = animateProgress(42, 50, 120000, "گویندگی", t("voice"));
     log("مرحله گویندگی شروع شد؛ در حال دریافت صدای AI از ElevenLabs...");
@@ -1643,6 +1736,7 @@ $("#scriptBtn").onclick = async () => {
     setStage(2, "done"); setProgress(52, "گویندگی آماده", state.voiceMode === "elevenlabs" ? t("voiceReady") : "گویندگی با مسیر پشتیبان AI آماده شد؛ تولید ویدئو ادامه دارد."); log(state.voiceMode === "elevenlabs" ? t("voiceReady") : "گویندگی با مسیر پشتیبان AI آماده شد و خط تولید ادامه پیدا می‌کند.", "success");
 
     setStage(3); setProgress(55, "صحنه‌ها", "رسانه‌ها، متن و رنگ برند برای ویدئو چیده می‌شوند..."); log("مرحله صحنه‌ها شروع شد؛ نتیجه AIهای همکار در صورت آماده‌بودن ادغام می‌شود.");
+    if (animPromise) { setProgress(57, "صحنه‌ها", "AI صحنه‌ها و تصاویر انیمیشن را آماده می‌کند..."); await animPromise; }
     if (productionPlanPromise) await Promise.race([productionPlanPromise, wait(800)]);
     if (state.aiProductionPlan?.scenes?.length) log(`برنامه مشترک AI برای ${state.aiProductionPlan.scenes.length} صحنه آماده شد و در رندر استفاده می‌شود.`, "success");
     await wait(350); setStage(3, "done");
@@ -1670,7 +1764,7 @@ async function getVoice() {
   state.voiceMode = "none";
 
   try {
-    const text = String(state.script || "").trim();
+    const text = sanitizeSpoken(state.script);
     if (!text) throw new Error("متن سناریو خالی است.");
 
     // TTS gets its own request path. Do not pass it through the generic API helper:
@@ -1862,10 +1956,11 @@ $("#downloadBtn").onclick = () => {
 
 $("#rerenderBtn").onclick = () => $("#renderBtn").click();
 $("#newBtn").onclick = () => { ["#brand", "#desc"].forEach(s => $(s).value = ""); state.assets = []; state.assetDurations = []; state.script = ""; state.customScript = ""; state.scriptMode = "ai"; state.buildMode = "pro"; state.activeView = "preview"; state.voiceBlob = null; state.videoAnalysis = null; state.videoAnalysisBusy = false; state.videoAnalysisJobActive = false; $("#assets").innerHTML = `<span class="asset-empty">هنوز فایلی اضافه نشده</span>`; $("#scriptEditor").value = ""; $("#customScript").value = ""; $("#customScriptWrap").hidden = true; $("#scriptEditor").disabled = true; $(".creation-mode").forEach(x => x.classList.toggle("active", x.dataset.buildMode === "pro")); updateBuildModeUI(); $(".view-tab").forEach(x => x.classList.toggle("active", x.dataset.view === "preview")); $(".workspace-panel").forEach(x => { x.hidden = x.dataset.workspace !== "preview"; }); $("#viewState").textContent = "استودیو"; $("#stage").innerHTML = `<div class="empty"><div>🎞️</div><strong>پیش‌نمایش اینجا نمایش داده می‌شود</strong><small>پس از ساخت، ویدئوی عمودی 9:16 را می‌بینی.</small></div>`; resetPipeline(); };
+{ const prevNew = $("#newBtn").onclick; $("#newBtn").onclick = e => { state.storyboard = null; state.sceneImages = []; return prevNew(e); }; }
 $("#clearLog").onclick = () => { $("#log").innerHTML = `<div class="log-line muted"><span>●</span> منتظر عملیات بعدی...</div>`; };
 $("#editScript").onclick = () => { $("#scriptEditor").disabled = false; $("#scriptEditor").focus(); $("#scriptEditor").classList.add("editing"); log("سناریو قابل ویرایش است؛ بعد از ویرایش می‌توانی دوباره رندر کنی."); };
 $("#scriptMore").onclick = () => { const box = $("#scriptEditor"); const details = $(".script-details"); details.open = true; box.classList.toggle("expanded"); $("#scriptMore").textContent = box.classList.contains("expanded") ? "کمتر" : "بیشتر"; if (box.classList.contains("expanded")) { box.style.height = "auto"; box.style.height = `${Math.max(180, box.scrollHeight)}px`; } else box.style.height = "82px"; };
-$("#scriptEditor").oninput = e => { if (e.target.classList.contains("expanded")) { e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; } state.script = e.target.value; state.voiceBlob = null; state.generated = false; $("#renderBtn").disabled = true; updateScriptMeta(state.script, "ویرایش کاربر"); log("متن سناریو تغییر کرد؛ برای جلوگیری از صدای قدیمی، گویندگی باید دوباره ساخته شود.", "info"); };
+$("#scriptEditor").oninput = e => { if (e.target.classList.contains("expanded")) { e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; } state.script = e.target.value; state.voiceBlob = null; state.generated = false; state.storyboard = null; state.sceneImages = []; $("#renderBtn").disabled = true; updateScriptMeta(state.script, "ویرایش کاربر"); log("متن سناریو تغییر کرد؛ برای جلوگیری از صدای قدیمی، گویندگی باید دوباره ساخته شود.", "info"); };
 $("#helpBtn").onclick = () => alert("۱) اطلاعات محصول را وارد کن\n۲) عکس/ویدئو اضافه کن\n۳) ساخت تبلیغ با AI را بزن\n۴) پس از آماده‌شدن سناریو و صدا، ساخت ویدئو را بزن\n۵) در پایان دانلود کن.");
 
 function targetWordsForDuration(seconds) {
@@ -1882,26 +1977,127 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
 function attachHiddenVideo(v) {
   try {
     v.muted = true; v.playsInline = true; v.setAttribute("playsinline", ""); v.setAttribute("muted", "");
-    Object.assign(v.style, { position: "fixed", left: "0", bottom: "0", width: "2px", height: "2px", opacity: "0.01", pointerEvents: "none", zIndex: "-1" });
+    Object.assign(v.style, { position: "fixed", left: "0", bottom: "0", width: "96px", height: "54px", opacity: "0.02", pointerEvents: "none", zIndex: "-1" });
     document.body.appendChild(v);
   } catch (_) {}
 }
 
+// Resolve with the first pool result that really contains a script (null after the timeout).
+function firstUsablePool(promises, timeoutMs) {
+  return new Promise(resolve => {
+    let pending = promises.length, done = false;
+    const finish = v => { if (!done) { done = true; clearTimeout(timer); resolve(v); } };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    if (!pending) return finish(null);
+    promises.forEach(p => Promise.resolve(p).then(
+      v => { if (v?.script) finish(v); else if (--pending <= 0) finish(null); },
+      () => { if (--pending <= 0) finish(null); }
+    ));
+  });
+}
+
+async function ensureFonts() {
+  try { await Promise.race([document.fonts?.load?.('800 48px Vazirmatn', "بازار Ab") ?? Promise.resolve(), wait(2500)]); } catch (_) {}
+}
+
+function loadImageFromBase64(b64, mime = "image/jpeg") {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("image decode failed"));
+    img.src = `data:${mime};base64,${b64}`;
+  });
+}
+
+const IMAGE_STYLE = {
+  neon: "cinematic neon lighting, dark moody background, glowing accents, high detail",
+  aurora: "soft flowing aurora gradient lighting, premium glossy 3D render, dreamy",
+  clean: "clean bright minimal studio illustration, soft shadows, pastel colors",
+  pop: "bold colorful flat cartoon illustration, thick outlines, playful, vibrant"
+};
+
+// Storyboard (AI first, local designer as fallback) + optional AI scene images.
+// Never throws: the video can always be built with the built-in animated scenes.
+async function prepareAnimation() {
+  const script = state.script;
+  let sb = null;
+  try {
+    log("🎞️ AI در حال طراحی استوری‌بورد و صحنه‌های انیمیشن است...");
+    const res = await api("/api/storyboard", { script, language: state.language, style: state.animStyle, description: $("#desc")?.value.trim() || "" }, 50000);
+    sb = normalizeStoryboard(res?.storyboard, script);
+    if (sb) log(`استوری‌بورد AI (${res?.provider || "AI"}) آماده شد: ${sb.scenes.length} صحنه.`, "success");
+    else log("استوری‌بورد AI با متن هماهنگ نبود؛ طراح صحنهٔ داخلی استفاده شد.", "info");
+  } catch (e) {
+    log("استوری‌بورد AI در دسترس نبود؛ طراح صحنهٔ داخلی استفاده شد.", "info");
+  }
+  if (!sb) sb = buildLocalStoryboard(script);
+  state.storyboard = sb;
+  state.sceneImages = [];
+  if (state.aiImages && state.imageAI !== false) {
+    try { await generateSceneImages(sb); } catch (e) { log("ساخت تصاویر AI کامل نشد؛ با طراحی متحرک ادامه می‌دهیم.", "info"); }
+  }
+  return sb;
+}
+
+async function generateSceneImages(sb) {
+  const withPrompt = [];
+  sb.scenes.forEach((s, i) => { if (s.imagePrompt) withPrompt.push(i); });
+  const MAX = 6;
+  const chosen = withPrompt.length <= MAX ? withPrompt : Array.from({ length: MAX }, (_, n) => withPrompt[Math.floor(n * withPrompt.length / MAX)]);
+  if (!chosen.length) return;
+  log(`🖼️ AI در حال ساخت ${chosen.length} تصویر برای صحنه‌ها...`);
+  const ratio = outputRatio(state.platform);
+  const queue = [...chosen];
+  let done = 0, stop = false;
+  const worker = async () => {
+    while (queue.length && !stop) {
+      const i = queue.shift();
+      try {
+        const r = await api("/api/generate-image", { prompt: `${sb.scenes[i].imagePrompt}. ${IMAGE_STYLE[state.animStyle] || ""}`, aspect: ratio }, 70000);
+        if (r?.image) {
+          state.sceneImages[i] = await loadImageFromBase64(r.image, r.mime);
+          done++;
+          log(`تصویر صحنه ${i + 1} ساخته شد (${r.provider || "AI"}).`, "success");
+        }
+      } catch (e) {
+        if (/no_image_provider/i.test(String(e?.message || e))) {
+          state.imageAI = false; stop = true;
+          log("سرویس تصویرسازی فعال نیست؛ از طراحی متحرک داخلی استفاده می‌شود.", "info");
+        } else {
+          log(`تصویر صحنه ${i + 1} ساخته نشد؛ طراحی متحرک جایگزین شد.`, "info");
+        }
+      }
+    }
+  };
+  await Promise.race([Promise.all([worker(), worker()]), wait(80000)]);
+  stop = true;
+  if (done) log(`${done} تصویر AI آماده شد.`, "success");
+}
+
 async function renderVideo(voiceBlob) {
   if (!voiceBlob || !voiceBlob.size) throw new Error("گویندگی صوتی آماده نیست؛ ابتدا گویندگی AI را با موفقیت بساز.");
+  const animMode = state.buildMode === "animation";
   const ratio = outputRatio(state.platform);
+  // Logical size (all drawing code uses these units). The real canvas is scaled down in
+  // "smooth" mode: 720p is encoded in real time on phones without dropped frames, 1080p is not.
   const W = ratio === "16:9" ? 1920 : 1080;
   const H = ratio === "16:9" ? 1080 : ratio === "1:1" ? 1080 : ratio === "4:5" ? 1350 : 1920;
+  const k = state.quality === "hd" ? 1 : 2 / 3;
   const canvas = document.createElement("canvas");
-  canvas.width = W; canvas.height = H;
+  canvas.width = Math.round(W * k / 2) * 2; canvas.height = Math.round(H * k / 2) * 2;
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) throw new Error("مرورگر نتوانست Canvas را آماده کند.");
   if (!window.MediaRecorder) throw new Error("مرورگر فعلی ساخت ویدئو را پشتیبانی نمی‌کند. Chrome را به‌روز کن.");
   if (!canvas.captureStream) throw new Error("مرورگر فعلی ضبط Canvas را پشتیبانی نمی‌کند. Chrome را به‌روز کن.");
+  const sx = canvas.width / W, sy = canvas.height / H;
+  ctx.setTransform(sx, 0, 0, sy, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "medium";
+  await ensureFonts();
 
   const media = [];
   const urls = [];
   for (const f of state.assets) {
+    if (animMode && isVideoFile(f)) { log(`در حالت انیمیشن فقط عکس‌ها به‌عنوان پس‌زمینه استفاده می‌شوند؛ «${f.name}» رد شد.`, "info"); continue; }
     const objectUrl = URL.createObjectURL(f);
     urls.push(objectUrl);
     const prepared = await prepareMediaFile(f, objectUrl);
@@ -1917,8 +2113,11 @@ async function renderVideo(voiceBlob) {
       throw new Error(`فرمت «${f.name}» در این مرورگر قابل پردازش نیست.`);
     }
   }
+  const animBgImages = animMode ? media.filter(m => m.type === "image").map(m => m.el) : [];
+  if (animMode) media.length = 0;
 
   let audioCtx = null, dest = null, voiceSource = null, musicSource = null;
+  let wakeLock = null, onVis = null;
   try {
     const music = $("#music").files[0];
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -1952,25 +2151,31 @@ async function renderVideo(voiceBlob) {
       musicSource.connect(gain).connect(dest);
     }
 
-    // Never cut narration. If ElevenLabs takes longer than the selected target,
-    // the video follows the full narration instead of ending early.
-    const requestedTotal = Math.max(15, Number(state.duration) || 15);
+    // Never cut narration. In "auto" mode the video is exactly as long as the narration
+    // (plus a short tail); with a fixed duration the selected length is the minimum.
+    const requestedTotal = state.durationAuto ? 0 : Math.max(15, Number(state.duration) || 15);
     const voiceDuration = voiceBuf.duration;
     const mediaDuration = media.reduce((sum, item) => sum + Math.max(0.1, Number(item.duration) || 0.1), 0);
-    const total = Math.max(requestedTotal, voiceDuration + 0.35, mediaDuration) * 1000;
-    if (voiceDuration > requestedTotal + 0.5) {
+    const total = Math.max(requestedTotal, voiceDuration + 0.6, mediaDuration) * 1000;
+    if (voiceDuration > requestedTotal + 0.5 && requestedTotal) {
       log(`گویندگی ${Math.ceil(voiceDuration)} ثانیه است؛ ویدئو برای پخش کامل متن تا ${Math.ceil(total / 1000)} ثانیه ادامه پیدا می‌کند.`, "info");
     }
+
+    // Keep the screen awake and warn if the tab is hidden: browsers throttle hidden tabs,
+    // which shows up as a choppy video.
+    try { wakeLock = await navigator.wakeLock?.request?.("screen"); } catch (_) {}
+    onVis = () => { if (document.hidden) log("⚠️ صفحه در پس‌زمینه رفت؛ مرورگر رندر را کند می‌کند و ویدئو لگ می‌شود. تا پایان رندر این صفحه را باز نگه دار.", "error"); };
+    document.addEventListener("visibilitychange", onVis);
 
     const videoStream = canvas.captureStream(30);
     const tracks = [...videoStream.getVideoTracks(), ...dest.stream.getAudioTracks()];
     const stream = new MediaStream(tracks);
-    // MP4 (H.264 + AAC) first: it opens/shares everywhere (WhatsApp, Instagram, Telegram, gallery) and is hardware-encoded on phones.
+    // MP4 (H.264 + AAC) first: it opens/shares everywhere and is hardware-encoded on phones.
     const candidates = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4;codecs=avc1,mp4a.40.2", "video/mp4", "video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus", "video/webm"];
     const mime = candidates.find(x => MediaRecorder.isTypeSupported(x));
     if (!mime) throw new Error("این مرورگر قالب خروجی WebM را پشتیبانی نمی‌کند. آخرین Chrome را امتحان کن.");
 
-    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4000000, audioBitsPerSecond: 128000 });
+    const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: state.quality === "hd" ? 6000000 : 3500000, audioBitsPerSecond: 128000 });
     const chunks = [];
     const done = new Promise((resolve, reject) => {
       rec.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
@@ -1981,7 +2186,7 @@ async function renderVideo(voiceBlob) {
       };
     });
 
-    const sceneCount = media.length || 1;
+    // ---- scenes
     const sceneTimeline = [];
     let sceneCursor = 0;
     media.forEach((item, index) => {
@@ -1989,9 +2194,20 @@ async function renderVideo(voiceBlob) {
       sceneTimeline.push({ start: sceneCursor, end: sceneCursor + durationMs, item, index });
       sceneCursor += durationMs;
     });
-    log(`${sceneCount} صحنه برای ${Math.round(total / 1000)} ثانیه تنظیم شد.`, "success");
+    let anim = null;
+    if (animMode) {
+      if (!state.storyboard?.scenes?.length) state.storyboard = buildLocalStoryboard(state.script);
+      const imgs = state.storyboard.scenes.map((_, i) => state.sceneImages?.[i] || (animBgImages.length ? animBgImages[i % animBgImages.length] : null));
+      anim = createAnimatedRenderer({
+        storyboard: state.storyboard, W, H, totalMs: total, voiceMs: voiceDuration * 1000,
+        brandColor: state.brandColor, style: state.animStyle, rtl: isRtlLang(), images: imgs, scrimBottom: state.subtitlesOn
+      });
+      log(`${anim.scenes.length} صحنهٔ انیمیشن برای ${Math.round(total / 1000)} ثانیه چیده شد (${canvas.width}×${canvas.height}).`, "success");
+    } else {
+      log(`${media.length || 1} صحنه برای ${Math.round(total / 1000)} ثانیه تنظیم شد (${canvas.width}×${canvas.height}).`, "success");
+    }
     const captions = buildCaptionTimeline(state.script, voiceDuration);
-    const start = performance.now();
+    const rtl = isRtlLang();
 
     const sceneAt = elapsed => {
       if (!media.length) return { item: null, index: 0, progress: 0 };
@@ -2002,142 +2218,177 @@ async function renderVideo(voiceBlob) {
 
     let activeVideoScene = -1;
     let lastProg = -1000;
+    let frameNo = 0;
     const bgc = document.createElement("canvas"); bgc.width = 36; bgc.height = Math.max(36, Math.round(36 * H / W));
     const bgx = bgc.getContext("2d");
-    const overlay = document.createElement("canvas"); overlay.width = W; overlay.height = H;
+    const overlay = document.createElement("canvas"); overlay.width = canvas.width; overlay.height = canvas.height;
     {
       const ox = overlay.getContext("2d");
+      ox.setTransform(sx, 0, 0, sy, 0, 0);
       const top = ox.createLinearGradient(0, 0, 0, H);
       top.addColorStop(0, hexAlpha(state.brandColor, .52));
       top.addColorStop(.34, "rgba(4,4,9,.03)");
       top.addColorStop(.66, "rgba(3,3,8,.16)");
       top.addColorStop(1, "rgba(2,2,7,.88)");
       ox.fillStyle = top; ox.fillRect(0, 0, W, H);
-      const vignette = ox.createRadialGradient(W/2, H/2, 260, W/2, H/2, 760);
+      const vignette = ox.createRadialGradient(W / 2, H / 2, 260, W / 2, H / 2, 760);
       vignette.addColorStop(0, "rgba(0,0,0,0)"); vignette.addColorStop(1, "rgba(0,0,0,.42)");
       ox.fillStyle = vignette; ox.fillRect(0, 0, W, H);
     }
+
+    // Subtitles are rendered once per caption into a small bitmap and then just blitted.
+    // Stroking + shadow-blurring Persian text on every frame was one of the main causes of lag.
+    const subFont = W > H ? 40 : 46, subLineH = subFont * 1.4, subMaxW = W - 120;
+    const subTop = Math.round(H - 150 - subLineH * 3 - subFont * 1.2), subH = Math.round(subLineH * 3 + subFont * 1.2 + 44);
+    const subCanvas = document.createElement("canvas");
+    subCanvas.width = canvas.width; subCanvas.height = Math.max(1, Math.round(subH * sy));
+    const subCtx = subCanvas.getContext("2d");
+    let subKey = "";
+    const prepareSubtitle = text => {
+      const key = `${text}|${state.subtitleColor}`;
+      if (key === subKey) return;
+      subKey = key;
+      subCtx.setTransform(1, 0, 0, 1, 0, 0);
+      subCtx.clearRect(0, 0, subCanvas.width, subCanvas.height);
+      subCtx.setTransform(sx, 0, 0, sy, 0, 0);
+      subCtx.font = `800 ${subFont}px Vazirmatn,Arial`;
+      subCtx.direction = rtl ? "rtl" : "ltr"; subCtx.textAlign = "center"; subCtx.textBaseline = "alphabetic";
+      const words = text.split(/\s+/), lines = [];
+      let line = "";
+      for (const w of words) {
+        const test = line ? `${line} ${w}` : w;
+        if (subCtx.measureText(test).width > subMaxW && line) { lines.push(line); line = w; } else line = test;
+      }
+      if (line) lines.push(line);
+      const shown = lines.slice(0, 4);
+      const lastBase = (H - 150) - subTop;
+      const baseY = lastBase - (shown.length - 1) * subLineH;
+      subCtx.lineJoin = "round"; subCtx.lineWidth = 9; subCtx.strokeStyle = "rgba(0,0,0,.92)";
+      subCtx.shadowColor = "rgba(0,0,0,.6)"; subCtx.shadowBlur = 10;
+      shown.forEach((l, i) => subCtx.strokeText(l, W / 2, baseY + i * subLineH));
+      subCtx.shadowBlur = 0;
+      subCtx.fillStyle = state.subtitleColor;
+      shown.forEach((l, i) => subCtx.fillText(l, W / 2, baseY + i * subLineH));
+    };
+
+    // Warm up the next video clip shortly before its scene starts so the hand-over
+    // does not stall on a seek/decode.
+    const prerollNext = (index, elapsed) => {
+      const nxt = sceneTimeline[index + 1];
+      if (!nxt || nxt.item.type !== "video" || nxt.item.prepped || nxt.start - elapsed > 1000) return;
+      nxt.item.prepped = true;
+      try { const el = nxt.item.el; el.muted = true; el.pause(); if ((el.currentTime || 0) > 0.05) el.currentTime = 0; } catch (_) {}
+    };
+
     const drawFrame = elapsed => {
       const p = Math.min(1, elapsed / total);
-      const scene = sceneAt(elapsed);
-      const item = scene.item;
-      const sceneP = scene.progress;
       const caption = captionAt(captions, Math.min(elapsed, voiceDuration * 1000), voiceDuration * 1000);
+      frameNo++;
 
-      ctx.clearRect(0, 0, W, H);
-      ctx.fillStyle = "#05050a"; ctx.fillRect(0, 0, W, H);
+      if (anim) {
+        anim.draw(ctx, elapsed);
+      } else {
+        const scene = sceneAt(elapsed);
+        const item = scene.item;
+        const sceneP = scene.progress;
+        ctx.fillStyle = "#05050a"; ctx.fillRect(0, 0, W, H);
 
-      if (item?.el) {
-        const el = item.el;
-        if (item.type === "video") {
-          const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : item.duration;
-          if (activeVideoScene !== scene.index) {
-            media.forEach(m => { if (m.type === "video" && m.el !== el) { try { m.el.pause(); } catch (_) {} } });
-            activeVideoScene = scene.index;
-            item.enterAt = elapsed; item.mode = "play"; item.lastCT = -1; item.lastCTAt = elapsed;
-            try { el.muted = true; el.loop = true; el.playbackRate = 1; if ((el.currentTime || 0) > 0.1) el.currentTime = 0; } catch (_) {}
-            el.play().catch(() => {});
-          }
-          // Is the browser really playing the clip? (some mobile / in-app browsers silently block play())
-          if (item.mode === "play") {
-            if (el.currentTime !== item.lastCT) { item.lastCT = el.currentTime; item.lastCTAt = elapsed; }
-            const sinceEnter = elapsed - item.enterAt;
-            if (el.paused && sinceEnter > 300) el.play().catch(() => {});
-            if (sinceEnter > 2500 && elapsed - item.lastCTAt > 1500) {
-              item.mode = "seek";
-              try { el.pause(); } catch (_) {}
-              if (!item.warned) { item.warned = true; log("مرورگر پخش خودکار ویدئو را مسدود کرد؛ ویدئو با روش جایگزین (هم‌زمان‌سازی زمانی) ساخته می‌شود. برای بهترین کیفیت سایت را در Chrome باز کن.", "info"); }
+        if (item?.el) {
+          const el = item.el;
+          if (item.type === "video") {
+            const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : item.duration;
+            if (activeVideoScene !== scene.index) {
+              media.forEach(m => { if (m.type === "video" && m.el !== el) { try { m.el.pause(); } catch (_) {} } });
+              activeVideoScene = scene.index;
+              item.enterAt = elapsed; item.mode = "play"; item.lastCT = -1; item.lastCTAt = elapsed; item.bgReady = false;
+              try { el.muted = true; el.loop = true; el.playbackRate = 1; if ((el.currentTime || 0) > 0.1) el.currentTime = 0; } catch (_) {}
+              el.play().catch(() => {});
+            }
+            prerollNext(scene.index, elapsed);
+            // Is the browser really playing the clip? (some mobile / in-app browsers silently block play())
+            if (item.mode === "play") {
+              if (el.currentTime !== item.lastCT) { item.lastCT = el.currentTime; item.lastCTAt = elapsed; }
+              const sinceEnter = elapsed - item.enterAt;
+              if (el.paused && sinceEnter > 300) el.play().catch(() => {});
+              if (sinceEnter > 2500 && elapsed - item.lastCTAt > 1500) {
+                item.mode = "seek";
+                try { el.pause(); } catch (_) {}
+                if (!item.warned) { item.warned = true; log("مرورگر پخش خودکار ویدئو را مسدود کرد؛ ویدئو با روش جایگزین (هم‌زمان‌سازی زمانی) ساخته می‌شود. برای بهترین کیفیت سایت را در Chrome باز کن.", "info"); }
+              }
+            }
+            if (item.mode === "seek") {
+              const want = dur > 0.1 ? ((elapsed - item.enterAt) / 1000) % dur : 0;
+              if (!el.seeking && Math.abs((el.currentTime || 0) - want) > 0.04) { try { el.currentTime = Math.min(want, Math.max(0, dur - 0.05)); } catch (_) {} }
             }
           }
-          if (item.mode === "seek") {
-            // Real-time chase: always jump to where the clip SHOULD be right now (normal speed, never stretched).
-            const want = dur > 0.1 ? ((elapsed - item.enterAt) / 1000) % dur : 0;
-            if (!el.seeking && Math.abs((el.currentTime || 0) - want) > 0.04) { try { el.currentTime = Math.min(want, Math.max(0, dur - 0.05)); } catch (_) {} }
+          const ew = el.videoWidth || el.naturalWidth || W;
+          const eh = el.videoHeight || el.naturalHeight || H;
+          ctx.globalAlpha = 1;
+          if (item.type === "video" && el.videoWidth) {
+            // Videos: show the WHOLE frame (no zoom / no crop) over a soft blurred copy of itself.
+            if (!item.bgReady || frameNo % 3 === 0) {
+              const c0 = Math.max(bgc.width / ew, bgc.height / eh);
+              try { bgx.drawImage(el, (bgc.width - ew * c0) / 2, (bgc.height - eh * c0) / 2, ew * c0, eh * c0); item.bgReady = true; } catch (_) {}
+            }
+            ctx.drawImage(bgc, 0, 0, W, H);
+            ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fillRect(0, 0, W, H);
+            const fit = Math.min(W / ew, H / eh);
+            const vw = ew * fit, vh = eh * fit;
+            ctx.drawImage(el, (W - vw) / 2, (H - vh) / 2, vw, vh);
+          } else {
+            const cover = Math.max(W / ew, H / eh);
+            const zoom = 1.04 + 0.055 * sceneP;
+            const iw = ew * cover * zoom, ih = eh * cover * zoom;
+            const drift = Math.sin(sceneP * Math.PI) * 12;
+            ctx.drawImage(el, (W - iw) / 2 + drift, (H - ih) / 2, iw, ih);
           }
-        }
-        const ew = el.videoWidth || el.naturalWidth || W;
-        const eh = el.videoHeight || el.naturalHeight || H;
-        ctx.globalAlpha = 1;
-        if (item.type === "video" && el.videoWidth) {
-          // Videos: show the WHOLE frame (no zoom / no crop) over a soft blurred copy of itself.
-          const c0 = Math.max(bgc.width / ew, bgc.height / eh);
-          try { bgx.drawImage(el, (bgc.width - ew * c0) / 2, (bgc.height - eh * c0) / 2, ew * c0, eh * c0); } catch (_) {}
-          ctx.imageSmoothingEnabled = true;
-          ctx.drawImage(bgc, 0, 0, W, H);
-          ctx.fillStyle = "rgba(0,0,0,.45)"; ctx.fillRect(0, 0, W, H);
-          const fit = Math.min(W / ew, H / eh);
-          const vw = ew * fit, vh = eh * fit;
-          ctx.drawImage(el, (W - vw) / 2, (H - vh) / 2, vw, vh);
         } else {
-          const cover = Math.max(W / ew, H / eh);
-          const zoom = 1.04 + 0.055 * sceneP;
-          const iw = ew * cover * zoom, ih = eh * cover * zoom;
-          const drift = Math.sin(sceneP * Math.PI) * 12;
-          ctx.drawImage(el, (W - iw) / 2 + drift, (H - ih) / 2, iw, ih);
+          const g = ctx.createLinearGradient(0, 0, W, H);
+          g.addColorStop(0, state.brandColor); g.addColorStop(1, "#090912");
+          ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
         }
-      } else {
-        const g = ctx.createLinearGradient(0, 0, W, H);
-        g.addColorStop(0, state.brandColor); g.addColorStop(1, "#090912");
-        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        // Cinematic grading (pre-rendered once per video to keep the phone fast).
+        ctx.drawImage(overlay, 0, 0, W, H);
       }
 
-      // Premium cinematic grading (pre-rendered once per video to keep the phone fast).
-      ctx.drawImage(overlay, 0, 0);
-
-      ctx.direction = state.language === "en" ? "ltr" : "rtl";
-      ctx.textAlign = "center";
-
-      // No title, brand label, scene counter or automatic text is rendered.
-      // Subtitles are the only text layer and remain opt-in.
-      ctx.textAlign = "center";
-
-      // Subtitles: no background box, colored text with outline for readability. Can be turned off.
       if (state.subtitlesOn && caption) {
-        const fontSize = W > H ? 40 : 46, lineH = fontSize * 1.4, maxW = W - 120;
-        ctx.font = `800 ${fontSize}px Vazirmatn,Arial`;
-        ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-        const words = caption.text.split(/\s+/), lines = [];
-        let line = "";
-        for (const w of words) {
-          const test = line ? `${line} ${w}` : w;
-          if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = w; } else line = test;
-        }
-        if (line) lines.push(line);
-        const shown = lines.slice(0, 4);
-        const baseY = H - 150 - (shown.length - 1) * lineH;
-        ctx.lineJoin = "round"; ctx.lineWidth = 9; ctx.strokeStyle = "rgba(0,0,0,.92)";
-        ctx.shadowColor = "rgba(0,0,0,.6)"; ctx.shadowBlur = 10;
-        shown.forEach((l, i) => ctx.strokeText(l, W / 2, baseY + i * lineH));
-        ctx.shadowBlur = 0;
-        ctx.fillStyle = state.subtitleColor;
-        shown.forEach((l, i) => ctx.fillText(l, W / 2, baseY + i * lineH));
+        prepareSubtitle(caption.text);
+        ctx.drawImage(subCanvas, 0, subTop, W, subH);
       }
 
       // Fine progress rail.
-      ctx.fillStyle = "rgba(255,255,255,.18)"; roundRect(ctx, 42, H - 88, W - 84, 6, 3, "rgba(255,255,255,.18)", null);
-      ctx.fillStyle = state.brandColor; roundRect(ctx, 42, H - 88, (W - 84) * p, 6, 3, state.brandColor, null);
+      roundRect(ctx, 42, H - 88, W - 84, 6, 3, "rgba(255,255,255,.18)", null);
+      roundRect(ctx, 42, H - 88, Math.max(1, (W - 84) * p), 6, 3, state.brandColor, null);
       if (elapsed - lastProg > 300) { lastProg = elapsed; setProgress(66 + p * 32, "رندر ویدئو", `${Math.round(p * 100)}٪ از ویدئو ساخته شد`); }
     };
 
     drawFrame(0);
+    const start = performance.now();
     voiceSource.start(0); if (musicSource) musicSource.start(0);
-    rec.start(250);
+    rec.start(500);
 
+    // Steady 30 fps pacing: draw on a fixed schedule instead of "whenever the last draw was
+    // 28 ms ago", which produced uneven frame spacing (visible as stutter) on 60 Hz screens.
+    const frameMs = 1000 / 30;
     await new Promise((resolve, reject) => {
-      let raf = 0;
-      let lastDraw = -1000;
+      let raf = 0, nextDraw = 0;
       const tick = now => {
         try {
           const elapsed = now - start;
-          if (elapsed - lastDraw >= 28 || elapsed >= total) { drawFrame(elapsed); lastDraw = elapsed; }
-          if (elapsed < total) raf = requestAnimationFrame(tick);
-          else {
+          if (elapsed >= total) {
             cancelAnimationFrame(raf);
             drawFrame(total - 1);
             setTimeout(() => { if (rec.state !== "inactive") rec.stop(); resolve(); }, 180);
+            return;
           }
+          if (elapsed >= nextDraw - 4) {
+            drawFrame(Math.max(0, elapsed));
+            nextDraw += frameMs;
+            if (elapsed > nextDraw + frameMs) nextDraw = elapsed + frameMs;
+          }
+          raf = requestAnimationFrame(tick);
         } catch (e) {
-          cancelAnimationFrame(raf); if (rec.state !== "inactive") rec.stop(); reject(e);
+          cancelAnimationFrame(raf); try { if (rec.state !== "inactive") rec.stop(); } catch (_) {} reject(e);
         }
       };
       raf = requestAnimationFrame(tick);
@@ -2153,6 +2404,8 @@ async function renderVideo(voiceBlob) {
     try { voiceSource?.stop(); } catch (_) {}
     try { musicSource?.stop(); } catch (_) {}
     try { await audioCtx?.close(); } catch (_) {}
+    try { if (onVis) document.removeEventListener("visibilitychange", onVis); } catch (_) {}
+    try { await wakeLock?.release?.(); } catch (_) {}
     media.filter(x => x.type === "video").forEach(x => { try { x.el.pause(); x.el.remove(); } catch (_) {} });
     urls.forEach(u => URL.revokeObjectURL(u));
     for (const u of urlsForPreparedAssets) { try { URL.revokeObjectURL(u); } catch (_) {} }
@@ -2194,7 +2447,7 @@ function roundRect(ctx, x, y, w, h, r, fill, stroke) {
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 1; ctx.stroke(); }
 }
 
-function brandText() { return $("#brand")?.value?.trim() || ""; }
+function brandText() { return brandName(); }
 function styleLabel() {
   return platformLabel(state.platform).toUpperCase();
 }
