@@ -2,7 +2,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/api/health") {
-      return json({ ok: true, service: "AD Maker AI", version: "4.8.0", openrouterConfigured: Boolean(env.OPENROUTER_API_KEY), groqConfigured: Boolean(env.GROQ_API_KEY), elevenlabsConfigured: Boolean(env.ELEVENLABS_API_KEY), geminiConfigured: Boolean(env.GEMINI_API_KEY), cloudflareAIConfigured: Boolean(env.AI) });
+      return json({ ok: true, service: "AD Maker AI", version: "5.0.0", imageAIConfigured: Boolean(env.AI || env.GEMINI_API_KEY), openrouterConfigured: Boolean(env.OPENROUTER_API_KEY), groqConfigured: Boolean(env.GROQ_API_KEY), elevenlabsConfigured: Boolean(env.ELEVENLABS_API_KEY), geminiConfigured: Boolean(env.GEMINI_API_KEY), cloudflareAIConfigured: Boolean(env.AI) });
     }
     if (url.pathname === "/api/generate-script" && request.method === "POST") return generateScript(request, env);
     if (url.pathname === "/api/ai/work-pool" && request.method === "POST") return aiWorkPool(request, env, ctx);
@@ -16,6 +16,8 @@ export default {
     if (url.pathname === "/api/analyze-video/openrouter-fallback" && request.method === "POST") return openRouterVideoFallback(request, env);
     if (url.pathname === "/api/analyze-video/groq-fallback" && request.method === "POST") return groqVideoFallback(request, env);
     if (url.pathname === "/api/tts" && request.method === "POST") return tts(request, env);
+    if (url.pathname === "/api/storyboard" && request.method === "POST") return storyboard(request, env);
+    if (url.pathname === "/api/generate-image" && request.method === "POST") return generateImage(request, env);
     return env.ASSETS.fetch(request);
   }
 };
@@ -742,7 +744,10 @@ async function aiWorkPool(request, env, ctx) {
     if (phase === "plan") {
       prompt = `You are a production specialist inside AD Maker AI. Continue the work from the shared context below. Do NOT rewrite the entire ad unless needed. Produce a compact production plan that helps a browser renderer finish the video: scene order, which uploaded visual should be used where, subtitle/caption cues, transitions, pacing, and a short QA checklist. Use only verified facts. Return JSON only with keys: scenes, captions, transitions, qa.\n\n${shared}`;
     } else {
-      prompt = `You are one member of a multi-AI advertising team. Build the final spoken advertising script from the shared verified context. Do not invent facts. The script is voice-over only: never say or repeat labels such as "Your advertisement", "Your ad", "تبلیغ شما", or any heading/title. Start directly with the actual product/service message. Do not read scene titles, captions, or UI labels aloud. Make it natural and long enough for ${duration} seconds (about ${targetWords} words). Return ONLY the spoken script, with no headings or notes.\n\n${shared}`;
+      prompt = buildScriptPrompt({
+        lang: langName, brand: cleanBrand(brand), description: description || script, duration, targetWords,
+        auto: b.auto === true, extra: poolExtra(b, analysis)
+      });
     }
 
     const jobs = [];
@@ -829,107 +834,112 @@ function mergeProductionPlans(plans) {
 }
 
 async function generateScript(request, env) {
+  let b = {};
   try {
-    const b = await request.json();
-    if (!b.brand || !b.description) return json({ error: "brand_and_description_required" }, 400);
+    b = await request.json();
+    const custom = String(b.customScript || "").trim();
+    if (!String(b.description || "").trim() && !custom) return json({ error: "description_required" }, 400);
 
-    const duration = Math.max(15, Math.min(300, Number(b.duration) || 15));
+    const auto = b.auto === true || b.duration === "auto";
+    const duration = Math.max(15, Math.min(300, Number(b.duration) || 30));
     const targetWords = Math.max(35, Math.min(900, Number(b.targetWords) || Math.round(duration * 2.2)));
     const languageNames = { en:"English", ar:"Arabic", tr:"Turkish", ur:"Urdu", hi:"Hindi", fa:"Persian", ps:"Pashto", ru:"Russian", es:"Spanish", fr:"French", de:"German", id:"Indonesian", uz:"Uzbek" };
     const lang = languageNames[b.language] || "Persian";
-    const style = b.style || "YouTube Shorts";
-    const scriptMode = b.scriptMode || "ai";
-    const customScript = String(b.customScript || "").trim();
-    const modeInstruction = scriptMode === "hybrid" && customScript
-      ? `\nThe user also supplied a draft script below. Preserve its meaning and factual claims, but professionally rewrite and expand it to fit the target duration. Improve the hook, flow, benefits, transitions and call to action without inventing unsupported facts.\n\nUser draft script:\n${customScript}`
-      : "";
-    const videoAnalysis = b.videoAnalysis || null;
-    const videoInstruction = videoAnalysis
-      ? `\nIMPORTANT: A demonstration video was analyzed. The voice-over MUST follow what is actually shown in the video. Use the scene order and verified facts below. Do not invent anything not supported by the video or user description.\n\nVideo summary:\n${String(videoAnalysis.summary || "")}\n\nVerified facts:\n${Array.isArray(videoAnalysis.facts) ? videoAnalysis.facts.join("\n- ") : ""}\n\nVideo scenes:\n${Array.isArray(videoAnalysis.scenes) ? videoAnalysis.scenes.map(s => `${s.start || ""}-${s.end || ""}: ${s.title || ""}. ${s.description || ""}`).join("\n") : ""}\n\nVideo analyzer draft:\n${String(videoAnalysis.recommendedScript || "")}`
-      : "";
+    const analysis = b.videoAnalysis && typeof b.videoAnalysis === "object" ? b.videoAnalysis : {};
+    const prompt = buildScriptPrompt({
+      lang, brand: cleanBrand(b.brand), description: String(b.description || "").trim() || custom,
+      duration, targetWords, auto, extra: poolExtra({ customScript: b.scriptMode === "hybrid" ? custom : "" }, analysis)
+    });
 
-    const prompt = `You are an expert advertising copywriter creating a complete voice-over for an Afghanistan-focused product advertisement.
-
-Brand/product: ${b.brand}
-User-provided description: ${b.description}
-Language: ${lang}
-Target platform: ${style}
-Target video duration: ${duration} seconds (${Math.floor(duration / 60)} minutes ${duration % 60} seconds)
-Target spoken length: approximately ${targetWords} words.
-
-Write a professional, natural voice-over that is long enough to fill the requested duration at a comfortable speaking pace. If the user's description is short, expand it intelligently using only information that is directly supported or safely implied by the description. Add useful context, problem/solution framing, benefits, realistic use cases, transitions, and a strong call to action, but NEVER invent prices, discounts, statistics, awards, guarantees, locations, customers, reviews, technical specifications, or features that the user did not provide.
-
-Requirements:
-- Return ONLY the spoken script; no title, notes, labels, bullet points, scene directions or quotation marks.
-- Use natural, native-sounding ${lang}. For Persian, use standard Persian rather than labeling it as Afghan Dari. For Pashto, use natural Pashto.
-- Keep sentences easy to narrate aloud and vary sentence length naturally.
-- Do not cram too many words into a sentence.
-- Build a clear opening hook, explanation, benefits, practical value, and ending call to action.
-- The script should be coherent from beginning to end and should not repeat the same sentence just to increase length.
-- Aim for approximately ${targetWords} words (within about 15% if possible).
-- The selected duration is the priority: do not return a short 15–30 second script for a multi-minute request.${modeInstruction}${videoInstruction}`;
+    const finish = (script, provider) => {
+      const clean = normalizeScript(script, targetWords);
+      return json({ script: clean, fallback: false, provider, targetWords, duration, wordCount: wordCount(clean) });
+    };
 
     if (env.OPENROUTER_API_KEY) {
       let script = await openRouterScript(env.OPENROUTER_API_KEY, prompt, request);
-      if (script) {
-        // Some free models occasionally echo the instruction instead of the requested
-        // spoken script. Detect that before sending the text to ElevenLabs.
-        if (looksLikeMetaScript(script)) {
-          const repairPrompt = `Return ONLY the spoken advertising voice-over. Do not explain the task and do not mention prompts, word counts, target duration, instructions, or that you are an AI. Write approximately ${targetWords} words in ${lang}, using only facts supported by this user description:
-
-Brand: ${b.brand}
-User description: ${b.description}`;
-          const repaired = await openRouterScript(env.OPENROUTER_API_KEY, repairPrompt, request, 2600);
-          if (repaired && !looksLikeMetaScript(repaired)) script = repaired;
-        }
-        const count = wordCount(script);
-        // If a free model under-delivers badly on a long ad, ask once for a focused expansion.
-        if (count < Math.max(35, Math.floor(targetWords * 0.68)) && targetWords >= 90) {
-          const expandPrompt = `Expand the following advertising voice-over to approximately ${targetWords} words so it can fill a ${duration}-second video. Preserve every factual claim already present. Add only natural, useful context, benefits, use cases, transitions and a call to action that are supported by the original user description. Do not invent prices, statistics, awards, guarantees, customers or unsupported features. Return ONLY the complete rewritten spoken script in ${lang}.\n\nOriginal user description:\n${b.description}\n\nCurrent script:\n${script}`;
-          const expanded = await openRouterScript(env.OPENROUTER_API_KEY, expandPrompt, request, 2400);
-          if (expanded && wordCount(expanded) > count) script = expanded;
-        }
-        script = normalizeScript(script, targetWords);
-        return json({ script, fallback: false, provider: "openrouter", targetWords, duration, wordCount: wordCount(script) });
+      if (script && looksLikeMetaScript(script)) {
+        const repaired = await openRouterScript(env.OPENROUTER_API_KEY, prompt + "\n\nIMPORTANT: output ONLY the spoken voice-over text. Do not explain the task.", request, 2600);
+        if (repaired && !looksLikeMetaScript(repaired)) script = repaired;
       }
+      if (script) return finish(script, "openrouter");
     }
-
     if (env.AI) {
       const out = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", { prompt, max_tokens: Math.min(2400, Math.max(700, targetWords * 2)) });
       const s = (out?.response || "").trim();
-      if (s) {
-        const normalized = normalizeScript(s, targetWords);
-        return json({ script: normalized, fallback: false, provider: "cloudflare-ai", targetWords, duration, wordCount: wordCount(normalized) });
-      }
+      if (s) return finish(s, "cloudflare-ai");
     }
 
     return json({
-      script: fallback(b),
-      fallback: true,
-      provider: "local",
-      error: "no_ai_provider_configured",
-      detail: "OpenRouter پاسخ قابل استفاده نداد و Cloudflare AI هم فعال نیست. اگر خطا 429/limit بود، سقف درخواست رایگان OpenRouter را بررسی کن؛ اگر 401/403 بود، کلید یا دسترسی را بررسی کن.",
-      openrouterConfigured: Boolean(env.OPENROUTER_API_KEY),
-      cloudflareAIConfigured: Boolean(env.AI),
-      targetWords,
-      duration
+      script: fallback(b), fallback: true, provider: "local", error: "no_ai_provider_configured",
+      detail: "هیچ سرویس هوش مصنوعی متن پاسخ نداد؛ متن توضیحات پاک‌سازی و بدون افزودن محتوای اضافه استفاده شد.",
+      openrouterConfigured: Boolean(env.OPENROUTER_API_KEY), cloudflareAIConfigured: Boolean(env.AI), targetWords, duration
     });
   } catch (e) {
-    const code = e?.code || "generation_failed";
-    const detail = e?.message || "اتصال به سرویس تولید سناریو ناموفق بود.";
     return json({
-      script: fallback({ brand: b?.brand || "", description: b?.description || "", language: b?.language || "fa", duration }),
-      fallback: true,
-      provider: "local",
-      error: code,
-      detail,
-      status: e?.status || 500,
-      openrouterConfigured: Boolean(env.OPENROUTER_API_KEY),
-      cloudflareAIConfigured: Boolean(env.AI),
-      targetWords,
-      duration
+      script: fallback(b || {}), fallback: true, provider: "local", error: e?.code || "generation_failed",
+      detail: e?.message || "اتصال به سرویس تولید سناریو ناموفق بود.", status: e?.status || 500,
+      openrouterConfigured: Boolean(env.OPENROUTER_API_KEY), cloudflareAIConfigured: Boolean(env.AI)
     });
   }
+}
+
+// ---------- faithful voice-over rules ----------
+function cleanBrand(brand) {
+  const v = String(brand || "").trim();
+  if (!v) return "";
+  if (/^(تبلیغ\s*(شما|جدید)|آگهی\s*شما|your\s*ad(vertisement)?|new\s*ad|advertisement|ad)$/i.test(v)) return "";
+  return v;
+}
+
+// Removes everything that must never be read aloud: placeholder labels, markdown,
+// stage directions in [brackets], emojis and list bullets.
+function sanitizeSpoken(text) {
+  let s = String(text || "");
+  s = s.replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[[^\]\n]{0,160}\]/g, " ")
+    .replace(/[*_#>`~|]+/g, " ")
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/^[ \t]*(?:[-•–]|\d+[.)])[ \t]+/gm, "");
+  const label = "(?:تبلیغ\\s*شما|تبلیغ\\s*جدید|آگهی\\s*شما|your\\s+ad(?:vertisement)?|voice[- ]?over(?:\\s+script)?|script)";
+  s = s.replace(new RegExp("(^|[.!?؟؛\\n])\\s*" + label + "\\s*[:：\\-–—.،,]\\s*", "giu"), "$1 ");
+  return s.replace(/\s*\n\s*/g, " ").replace(/[ \t]{2,}/g, " ").trim();
+}
+
+function buildScriptPrompt({ lang, brand, description, duration, targetWords, auto, extra = "" }) {
+  const lengthRule = auto
+    ? "Let the length follow the amount of information in the description. Do NOT pad, repeat or stretch it to make it longer."
+    : `Use at most about ${targetWords} words (a ceiling, not a target; the video is about ${duration} seconds). If the description contains less material, write less. Never pad with new or invented content.`;
+  const brandLine = brand ? `Brand/product name (mention it only if the description itself uses it): ${brand}\n` : "";
+  return `You are a senior advertising copy editor and voice-over writer.
+Your job: turn the user's description into a polished spoken voice-over that is faithful to it.
+
+STRICT RULES
+1. The description (and any verified video facts below) is the ONLY source of content. Say only what they contain. Do NOT add benefits, claims, use cases, slogans, calls to action, contact details, prices, discounts, numbers, guarantees, locations, reviews or any other new facts. If the description already contains a call to action, contact info or slogan, keep it.
+2. If the description has spelling, grammar, punctuation or clarity problems, fix them. Rewrite it in a more professional, fluent, natural spoken style in ${lang}, keeping the full meaning. If it is written in another language, translate it faithfully into ${lang}.
+3. Never read out labels or headings: no "Your ad", "تبلیغ شما", "Brand:", scene names, titles, notes, emojis, markdown, brackets or stage directions.
+4. Start directly with the real message. Do not open or close with generic filler (for example "discover a simpler way" or "try it today") unless the description says so.
+5. ${lengthRule}
+6. Use short sentences that are easy to narrate. Use standard Persian for Persian and natural Pashto for Pashto.
+7. Return ONLY the plain spoken text.
+
+${brandLine}Description:
+${description}${extra}`;
+}
+
+function poolExtra(b, analysis) {
+  const parts = [];
+  const draft = String(b?.customScript || "").trim();
+  if (draft) parts.push(`User's own draft script (keep its meaning and every fact; only polish wording and fix mistakes, add nothing):\n${draft}`);
+  const a = analysis && typeof analysis === "object" ? analysis : {};
+  const facts = Array.isArray(a.facts) ? a.facts.filter(Boolean) : [];
+  const scenes = Array.isArray(a.scenes) ? a.scenes : [];
+  if (a.summary || facts.length || scenes.length) {
+    parts.push(`A demonstration video was analyzed. The voice-over must match what is actually shown; follow the scene order and use only these verified facts.\nVideo summary: ${String(a.summary || "")}\nVerified facts: ${facts.join(" | ")}\nScenes: ${scenes.map(x => `${x.start || ""}-${x.end || ""} ${x.title || ""}: ${x.description || ""}`).join(" | ")}`);
+  }
+  const existing = String(b?.script || a.script || "").trim();
+  if (existing) parts.push(`Existing draft to improve (do not add new facts):\n${existing}`);
+  return parts.length ? "\n\n" + parts.join("\n\n") : "";
 }
 
 async function openRouterScript(apiKey, prompt, request, maxTokens = 2400) {
@@ -994,7 +1004,7 @@ async function openRouterScript(apiKey, prompt, request, maxTokens = 2400) {
 async function tts(request, env) {
   try {
     const b = await request.json();
-    const text = normalizeTtsText(b.text);
+    const text = normalizeTtsText(sanitizeSpoken(b.text));
     if (!text) return json({ audio: null, fallback: true, error: 'text_required' }, 400);
 
     const language = String(b.language || 'en').toLowerCase();
@@ -1309,9 +1319,8 @@ function looksLikeMetaScript(text) {
 }
 
 function normalizeScript(text, targetWords) {
-  let clean = String(text || '')
-    .replace(/^\s*(title|script|voice[- ]?over|سناریو|متن|گویندگی)\s*[:：-]\s*/i, '')
-    .replace(/```[\s\S]*?```/g, ' ')
+  let clean = sanitizeSpoken(String(text || '')
+    .replace(/^\s*(title|script|voice[- ]?over|سناریو|متن|گویندگی)\s*[:：-]\s*/i, ''))
     .replace(/\s+/g, ' ')
     .trim();
   const maxWords = Math.min(900, Math.max(45, Math.ceil(Number(targetWords || 35) * 1.35)));
@@ -1334,22 +1343,14 @@ function arrayBufferToBase64(buf) {
 }
 
 function fallback(b) {
-  const desc = b.description || "یک محصول یا خدمت کاربردی";
+  // Last-resort text: ONLY the user's own words, cleaned. No generic ad filler, no brand label.
   const custom = String(b.customScript || "").trim();
-  if ((b.scriptMode === "manual" || b.scriptMode === "hybrid") && custom) return custom;
-  const duration = Math.max(15, Math.min(300, Number(b.duration) || 15));
-  const base = b.language === "en"
-    ? `${desc}. Discover its main benefits, understand how it can help, and explore the details to choose what fits your needs. Take the next step today.`
-    : b.language === "ps"
-      ? `${desc}. د دې مهمې ګټې وپېژنئ، د خپلې اړتیا سره یې پرتله کړئ او د نورو معلوماتو لپاره یې جزئیات وګورئ. خپل مناسب انتخاب وکړئ او بل ګام واخلئ.`
-      : `${desc}. با مهم‌ترین مزیت‌ها آشنا شو و ببین چگونه می‌تواند برایت مفید باشد. جزئیات را بررسی کن، آن را با نیاز خودت مقایسه کن و انتخاب مناسب را انجام بده. برای برداشتن قدم بعدی، همین حالا اقدام کن.`;
-  if (duration <= 30) return base;
-  const extra = b.language === "en"
-    ? ` Review the available information, consider the benefits for your situation, and make an informed choice.`
-    : b.language === "ps"
-      ? ` شته معلومات په دقت وګورئ او د خپلې اړتیا له مخې پرېکړه وکړئ.`
-      : ` اطلاعات را با دقت بررسی کن و با توجه به نیاز خودت تصمیم بگیر.`;
-  return [base, ...Array.from({ length: Math.min(6, Math.max(1, Math.ceil(duration / 60))) }, () => extra)].join(" ");
+  if ((b.scriptMode === "manual" || b.scriptMode === "hybrid") && custom) return sanitizeSpoken(custom);
+  let t = sanitizeSpoken(b.description || "");
+  if (!t) return "";
+  if (b.language !== "en") t = t.replace(/,/g, "،");
+  if (!/[.!?؟]$/.test(t)) t += ".";
+  return t;
 }
 
 function json(data, status = 200) {
@@ -1361,4 +1362,103 @@ function json(data, status = 200) {
       "access-control-allow-origin": "*"
     }
   });
+}
+
+
+// ---------------------------------------------------------------------------
+// Storyboard + image generation for the "text to animated video" mode
+// ---------------------------------------------------------------------------
+function textJobs(env, request, prompt, maxTokens) {
+  const jobs = [];
+  if (env.GEMINI_API_KEY) jobs.push(geminiTextWork(env.GEMINI_API_KEY, prompt, maxTokens).then(result => ({ provider: "gemini", result })));
+  if (env.GROQ_API_KEY) jobs.push(groqTextWork(env.GROQ_API_KEY, prompt, maxTokens).then(result => ({ provider: "groq", result })));
+  if (env.OPENROUTER_API_KEY) jobs.push(openRouterScript(env.OPENROUTER_API_KEY, prompt, request, maxTokens).then(result => ({ provider: "openrouter", result })));
+  if (env.AI) jobs.push(cloudflareTextWork(env.AI, prompt, Math.min(maxTokens, 2000)).then(result => ({ provider: "cloudflare-ai", result })));
+  return jobs;
+}
+
+async function storyboard(request, env) {
+  try {
+    const b = await request.json();
+    const script = sanitizeSpoken(b.script);
+    if (!script) return json({ ok: false, error: "script_required" }, 400);
+    const languageNames = { en:"English", ar:"Arabic", tr:"Turkish", ur:"Urdu", hi:"Hindi", fa:"Persian", ps:"Pashto", ru:"Russian", es:"Spanish", fr:"French", de:"German", id:"Indonesian", uz:"Uzbek" };
+    const lang = languageNames[b.language] || "Persian";
+    const styles = {
+      neon: "dark cinematic neon, glowing accents",
+      aurora: "soft flowing aurora gradients, premium glassy 3D",
+      clean: "bright minimal clean illustration, soft pastel",
+      pop: "bold colorful flat cartoon, playful"
+    };
+    const styleDesc = styles[b.style] || styles.neon;
+    const words = script.split(/\s+/).filter(Boolean).length;
+    const sceneCount = Math.max(2, Math.min(14, Math.round(words / 14)));
+    const prompt = `You are an art director and motion-graphics storyboard artist. Build a storyboard for an animated video whose narration is the script below.
+
+RULES
+- Split the narration into about ${sceneCount} consecutive scenes. Each scene's "text" is an exact slice of the narration (split only at sentence or clause boundaries). Together the scenes must cover the whole narration in order, with nothing added or removed.
+- Do not invent facts. "headline" is a 2-5 word on-screen caption taken from that scene's own words, in ${lang}.
+- "icon" is ONE emoji that matches the scene's meaning.
+- "layout" is one of: hero, split, stat, list, quote, orbit. Use "stat" only if the scene text has a number. Use "list" only if the text has 2-3 separate points, and then fill "points" with short phrases (max 6 words, from the text).
+- "motion" is one of: zoom, pan, float, orbit. "transition" is one of: fade, slide, zoom, wipe.
+- "imagePrompt" is an English description of a visual that illustrates the scene (concrete objects/people/place). Visual style: ${styleDesc}. Never ask for text, letters, logos or watermarks inside the image.
+- "palette" is 3 hex colors that fit the mood.
+Return ONLY valid JSON, no markdown:
+{"palette":["#rrggbb","#rrggbb","#rrggbb"],"scenes":[{"text":"","headline":"","icon":"","layout":"hero","points":[],"motion":"zoom","transition":"fade","imagePrompt":""}]}
+
+Narration (${lang}):
+${script}`;
+
+    const jobs = textJobs(env, request, prompt, 3000).map(j => j.then(r => {
+      const parsed = tryParseJson(r.result);
+      if (!parsed || !Array.isArray(parsed.scenes) || !parsed.scenes.length) throw new Error(`${r.provider} returned no usable storyboard`);
+      return { provider: r.provider, storyboard: parsed };
+    }));
+    if (!jobs.length) return json({ ok: false, error: "no_ai_provider_configured" }, 503);
+    const winner = await Promise.any(jobs);
+    return json({ ok: true, provider: winner.provider, storyboard: winner.storyboard });
+  } catch (e) {
+    return json({ ok: false, error: "storyboard_failed", detail: String(e?.errors?.[0]?.message || e?.message || e) }, 502);
+  }
+}
+
+async function generateImage(request, env) {
+  const errors = [];
+  try {
+    const b = await request.json();
+    const prompt = String(b.prompt || "").replace(/\s+/g, " ").trim().slice(0, 900);
+    if (!prompt) return json({ ok: false, error: "prompt_required" }, 400);
+    const full = `${prompt}. High quality, detailed, no text, no letters, no logos, no watermark.`;
+
+    if (env.AI) {
+      try {
+        const out = await env.AI.run("@cf/black-forest-labs/flux-1-schnell", { prompt: full, steps: 4 });
+        if (out?.image) return json({ ok: true, provider: "cloudflare-flux", image: out.image, mime: "image/jpeg" });
+        errors.push({ provider: "cloudflare-flux", detail: "empty image" });
+      } catch (e) { errors.push({ provider: "cloudflare-flux", detail: String(e?.message || e) }); }
+    }
+    if (env.GEMINI_API_KEY) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45000);
+      try {
+        const model = env.GEMINI_IMAGE_MODEL || "gemini-2.5-flash-image";
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+          method: "POST",
+          headers: { "x-goog-api-key": env.GEMINI_API_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: full + (b.aspect ? ` Aspect ratio ${b.aspect}.` : "") }] }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } }),
+          signal: controller.signal
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j?.error?.message || `Gemini image HTTP ${r.status}`);
+        const part = (j?.candidates?.[0]?.content?.parts || []).find(p => p?.inlineData?.data);
+        if (part) return json({ ok: true, provider: "gemini-image", image: part.inlineData.data, mime: part.inlineData.mimeType || "image/png" });
+        errors.push({ provider: "gemini-image", detail: "no image part in response" });
+      } catch (e) {
+        errors.push({ provider: "gemini-image", detail: e?.name === "AbortError" ? "timeout" : String(e?.message || e) });
+      } finally { clearTimeout(timer); }
+    }
+    return json({ ok: false, error: errors.length ? "image_generation_failed" : "no_image_provider", providers: errors }, errors.length ? 502 : 503);
+  } catch (e) {
+    return json({ ok: false, error: "image_server_error", detail: String(e?.message || e), providers: errors }, 500);
+  }
 }
