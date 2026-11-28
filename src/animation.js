@@ -170,7 +170,7 @@ const ICON_RULES = [
   [/(رشد|افزایش|موفق|growth|increase|success|profit|سود)/i, "📈", "growth chart, success"]
 ];
 const DEFAULT_ICONS = ["✨", "🚀", "💡", "🎯", "🌟", "🔥", "🤝", "📈"];
-const LAYOUTS = ["hero", "split", "stat", "list", "quote", "orbit"];
+const LAYOUTS = ["hero", "split", "stat", "list", "quote", "orbit", "features", "cta"];
 const MOTIONS = ["zoom", "pan", "float", "orbit"];
 const TRANSITIONS = ["fade", "slide", "zoom", "wipe"];
 
@@ -283,6 +283,69 @@ export function normalizeStoryboard(raw, script, opts = {}) {
   return { palette: Array.isArray(raw.palette) ? raw.palette.filter(isHex).slice(0, 3) : null, scenes, source: "ai" };
 }
 
+// ------------------------------------------------------- description -> visuals
+const EMOJI_RE = /\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*/gu;
+const stripEmoji = t => String(t || "").replace(EMOJI_RE, " ").replace(/[*_#>`~|]+/g, " ").replace(/\s+/g, " ").trim();
+
+// Reads the user's description: title line, "emoji + short phrase" bullet lines, a call-to-action line.
+export function parseDescription(desc) {
+  const text = String(desc || "");
+  const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
+  const emojis = [...new Set(text.match(EMOJI_RE) || [])];
+  const items = []; let title = null, titleEmoji = null, cta = null, tagline = null, taglineEmoji = null;
+  lines.forEach((line, idx) => {
+    const clean = stripEmoji(line);
+    if (!clean) return;
+    const em = line.match(EMOJI_RE) || [];
+    const lead = /^\s*\p{Extended_Pictographic}/u.test(line);
+    const wc = clean.split(/\s+/).length;
+    const isCta = idx >= lines.length - 2 && (em.includes("🔗") || /(همین\s*حالا|همین\s*الان|امتحان\s*کن|دانلود\s*کن|try\s+(it\s+)?now|get\s+started|download\s+now|sign\s*up)/i.test(clean));
+    if (idx === 0) { title = clean; titleEmoji = em[0] || null; }
+    else if (isCta) cta = clean.split(/\s+/).slice(0, 6).join(" ");
+    else if (lead && wc <= 12 && !/[.!؟?]\s+\S/.test(clean)) items.push({ emoji: em[0], text: clean });
+    else if (idx >= 2 && wc <= 10) { tagline = clean; taglineEmoji = em[em.length - 1] || null; }
+  });
+  return { title, titleEmoji, items, cta, tagline, taglineEmoji, emojis };
+}
+
+// Turns the plain narration storyboard into content-driven scenes: the user's bullet lines
+// become animated feature cards (with their own emojis), the last scene a call-to-action button.
+export function enrichStoryboard(sb, desc) {
+  if (!sb?.scenes?.length) return sb;
+  const d = parseDescription(desc);
+  const scenes = sb.scenes, n = scenes.length;
+  sb.emojis = d.emojis.slice(0, 12);
+  if (d.titleEmoji) scenes[0].icon = d.titleEmoji;
+  if (d.title && !scenes[0].items) scenes[0].headline = makeHeadline(d.title, 6);
+  const hasCta = !!d.cta && n > 2;
+  if (d.items.length && n > 0) {
+    const tok = t => new Set(toLatinDigits(t).toLowerCase().split(/[\s.,،؛;:!?؟«»"'()\-–—\u200c]+/).filter(w => w.length >= 2 && !STOP.has(w)));
+    const sceneTok = scenes.map(sc => tok(sc.text));
+    const lo = n > 2 ? 1 : 0, hi = hasCta ? n - 2 : n - 1;
+    const buckets = scenes.map(() => []);
+    let last = lo;
+    d.items.forEach((it, i) => {
+      const t = tok(it.text); let best = -1, bi = last;
+      for (let k = last; k <= hi; k++) {
+        let ov = 0; t.forEach(w => { if (sceneTok[k].has(w)) ov++; });
+        const sc = t.size ? ov / t.size : 0;
+        if (sc > best + 1e-9) { best = sc; bi = k; }
+      }
+      if (best < 0.25) bi = clamp(Math.round(lo + (i + 0.5) / d.items.length * (hi - lo)), last, hi);
+      while (buckets[bi].length >= 3 && bi < hi) bi++;
+      buckets[bi].push(it); last = bi;
+    });
+    buckets.forEach((b, i) => {
+      if (!b.length) return;
+      const sc = scenes[i];
+      if (b.length >= 2) { sc.items = b; sc.layout = "features"; sc.icon = b[0].emoji; }
+      else { sc.layout = "hero"; sc.icon = b[0].emoji; sc.headline = makeHeadline(b[0].text, 5); }
+    });
+  }
+  if (hasCta) { const sc = scenes[n - 1]; sc.layout = "cta"; sc.cta = d.cta; sc.icon = d.taglineEmoji || "👆"; if (d.tagline) sc.headline = d.tagline.replace(/[!؟?.]+$/, "").split(/\s+/).slice(0, 7).join(" "); }
+  return sb;
+}
+
 // ------------------------------------------------------------------ renderer
 function drawCover(ctx, img, W, H, zoom, panX, panY) {
   const iw = img.width || img.videoWidth || img.naturalWidth, ih = img.height || img.videoHeight || img.naturalHeight;
@@ -308,7 +371,8 @@ export function createAnimatedRenderer(cfg) {
   while (list.length > 2 && voiceMs / list.length < 2300) {
     let idx = 0, min = 1e9;
     for (let i = 0; i < list.length - 1; i++) { const n = list[i].text.length + list[i + 1].text.length; if (n < min) { min = n; idx = i; } }
-    list.splice(idx, 2, { ...list[idx], text: `${list[idx].text} ${list[idx + 1].text}` });
+    const A = list[idx], B = list[idx + 1];
+    list.splice(idx, 2, { ...A, ...(B.layout === "cta" ? { layout: "cta", cta: B.cta, headline: B.headline, icon: B.icon } : {}), text: `${A.text} ${B.text}`, items: [...(A.items || []), ...(B.items || [])], ...((A.items || []).length + (B.items || []).length >= 2 && B.layout !== "cta" ? { layout: "features" } : {}) });
   }
   const weights = list.map(s => Math.max(14, s.text.length));
   const wSum = weights.reduce((a, b) => a + b, 0);
@@ -324,6 +388,10 @@ export function createAnimatedRenderer(cfg) {
     sc.blobs = Array.from({ length: 4 }, (_, k) => ({ x: rng(), y: rng(), r: 0.35 + rng() * 0.35, sp: 0.25 + rng() * 0.45, ph: rng() * TAU, col: pal.c[k % 3] }));
     sc.parts = Array.from({ length: 26 }, () => ({ x: rng(), y: rng(), r: (1.5 + rng() * 3.5) * u, sp: 0.4 + rng() * 1.2, ph: rng() * TAU }));
     sc.shapes = Array.from({ length: 5 }, (_, k) => ({ x: rng(), y: rng(), s: (80 + rng() * 170) * u, rot: rng() * TAU, spin: (rng() - 0.5) * 0.6, kind: k % 3, col: pal.c[k % 3] }));
+    const pool = storyboard.emojis && storyboard.emojis.length ? storyboard.emojis : [sc.icon, ...(sc.orbit || [])].filter(Boolean);
+    sc.floats = Array.from({ length: 9 }, (_, k) => ({ e: pool[(k + i) % pool.length] || "✨", x: rng(), y: rng(), sz: (52 + rng() * 58) * u, sp: 0.6 + rng() * 0.9, ph: rng() * TAU, rot: (rng() - 0.5) * 0.8 }));
+    sc.confetti = Array.from({ length: 34 }, () => ({ a: rng() * TAU, v: (260 + rng() * 520) * u, s: (10 + rng() * 14) * u, rot: rng() * TAU, col: pal.c[Math.floor(rng() * 3)] }));
+    sc.items = sc.items || [];
     const num = toLatinDigits(`${sc.headline} ${sc.text}`).match(/\d[\d,.]*/);
     const hn = norm(sc.headline);
     sc.listPoints = (sc.points || []).filter(p => { const pn = norm(p); return pn && !hn.includes(pn) && !pn.includes(hn); }).slice(0, 3);
@@ -544,6 +612,81 @@ export function createAnimatedRenderer(cfg) {
       const r = drawKinetic(ctx, S, sc.headline, a.textX, a.textY, a.textW, a.headSize * 0.95, col, acc, t, { delay: 0.4 });
       accentBar(ctx, a.textX, r.bottom + 34 * u, 260 * u, t, 1.1);
       drawIconBadge(ctx, sc, land ? a.iconX : W / 2, land ? a.iconY : H * 0.16, a.iconSize * (land ? 0.8 : 0.4), t, 0.3);
+    } else if (layout === "features") {
+      const items = sc.items, n = items.length, durS = sc.dur / 1000;
+      const cw = land ? W * 0.58 : W * 0.88, cx = W / 2;
+      let y = land ? H * 0.12 : H * 0.14;
+      const hn = norm(sc.headline);
+      if (sc.headline && !items.some(it => norm(it.text).includes(hn) || hn.includes(norm(it.text)))) {
+        const r = drawKinetic(ctx, S, sc.headline, cx, y + 40 * u, cw, a.headSize * 0.58, col, acc, t, { delay: 0.1, maxLines: 2 });
+        y = r.bottom + 36 * u;
+      } else y += 10 * u;
+      const bottom = H * (land ? 0.86 : 0.82), gap = 26 * u;
+      const rowH = clamp((bottom - y) / n - gap, 104 * u, 210 * u);
+      y = Math.max(y, (y + bottom) / 2 - (n * rowH + (n - 1) * gap) / 2);
+      const step = Math.max(0.4, (durS * 0.68 - 0.6) / n);
+      const reveal = i => 0.55 + i * step;
+      let active = 0; items.forEach((_, i) => { if (t >= reveal(i)) active = i; });
+      items.forEach((it, i) => {
+        const tt = t - reveal(i), p = easeOutCubic(tt / 0.55);
+        if (p <= 0) return;
+        const ry = y + i * (rowH + gap), x = cx - cw / 2;
+        ctx.save(); ctx.globalAlpha *= p; ctx.translate((1 - p) * (rtl ? 220 : -220) * u, 0);
+        rrect(ctx, x, ry, cw, rowH, rowH * 0.3);
+        ctx.fillStyle = sc.image || pal.dark ? "rgba(255,255,255,.12)" : "rgba(255,255,255,.88)"; ctx.fill();
+        const isAct = i === active, pulse = isAct ? 0.55 + 0.35 * Math.sin(t * 5) : 0.3;
+        ctx.lineWidth = (isAct ? 5 : 3) * u; ctx.strokeStyle = rgba(pal.c[i % 3], pulse + 0.25); ctx.stroke();
+        const r = rowH * 0.34, ex = rtl ? x + cw - rowH / 2 : x + rowH / 2, ey = ry + rowH / 2;
+        const pop = easeOutBack(tt / 0.6), wig = Math.sin(tt * 7) * 0.14 * Math.max(0, 1 - tt / 1.2);
+        ctx.save(); ctx.translate(ex, ey); ctx.rotate(wig); ctx.scale(pop, pop);
+        const gr = ctx.createRadialGradient(-r * 0.3, -r * 0.3, r * 0.1, 0, 0, r * 1.15);
+        gr.addColorStop(0, rgba(pal.c[(i + 1) % 3], 0.95)); gr.addColorStop(1, rgba(pal.c[i % 3], 0.95));
+        ctx.beginPath(); ctx.arc(0, 0, r * 1.15, 0, TAU); ctx.fillStyle = gr; ctx.fill();
+        ctx.font = `${Math.round(r * 1.25)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillStyle = "#fff"; ctx.fillText(it.emoji || "✨", 0, r * 0.06);
+        ctx.restore();
+        const fs = Math.min(46 * u, rowH * 0.36);
+        setFont(ctx, fs, 700);
+        const maxT = cw - rowH - 40 * u, lines = layoutWords(ctx, it.text, maxT, fs * 0.28).slice(0, 2);
+        ctx.fillStyle = sc.image || pal.dark ? "#fff" : pal.text; ctx.textBaseline = "middle"; ctx.direction = rtl ? "rtl" : "ltr";
+        ctx.textAlign = rtl ? "right" : "left";
+        const tx = rtl ? x + cw - rowH - 6 * u : x + rowH + 6 * u, lh = fs * 1.35;
+        lines.forEach((ln, li) => ctx.fillText(ln.words.map(w => w.w).join(" "), tx, ry + rowH / 2 + (li - (lines.length - 1) / 2) * lh));
+        ctx.restore();
+      });
+    } else if (layout === "cta") {
+      const cx = land ? a.textX : W / 2;
+      drawIconBadge(ctx, sc, land ? a.iconX : W / 2, land ? a.iconY : H * 0.2, a.iconSize * (land ? 0.7 : 0.45), t, 0.1);
+      const r = drawKinetic(ctx, S, sc.headline, cx, land ? H * 0.36 : H * 0.42, a.textW, a.headSize * 0.9, col, acc, t, { delay: 0.3, maxLines: 3 });
+      const label = sc.cta || sc.headline;
+      const bw = Math.min(land ? W * 0.4 : W * 0.8, 760 * u), bh = 150 * u, by = Math.max(r.bottom + 70 * u, H * (land ? 0.62 : 0.6));
+      const p = easeOutBack((t - 0.9) / 0.6);
+      if (p > 0) {
+        const pulse = 1 + 0.035 * Math.sin(t * 4.2);
+        for (let k = 0; k < 2; k++) {
+          const ph = (t * 0.8 + k * 0.5) % 1;
+          ctx.save(); ctx.translate(cx, by + bh / 2); ctx.scale(1 + ph * 0.35, 1 + ph * 0.5);
+          rrect(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2); ctx.strokeStyle = rgba(pal.c[1], (1 - ph) * 0.5); ctx.lineWidth = 6 * u; ctx.stroke(); ctx.restore();
+        }
+        ctx.save(); ctx.translate(cx, by + bh / 2); ctx.scale(p * pulse, p * pulse);
+        const g = ctx.createLinearGradient(-bw / 2, 0, bw / 2, 0); g.addColorStop(0, pal.c[0]); g.addColorStop(1, pal.c[1]);
+        rrect(ctx, -bw / 2, -bh / 2, bw, bh, bh / 2); ctx.fillStyle = g; ctx.fill();
+        ctx.lineWidth = 5 * u; ctx.strokeStyle = "rgba(255,255,255,.6)"; ctx.stroke();
+        let fs = 58 * u; setFont(ctx, fs, 900);
+        while (ctx.measureText(label).width > bw - 70 * u && fs > 28 * u) { fs *= 0.93; setFont(ctx, fs, 900); }
+        ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.direction = rtl ? "rtl" : "ltr"; ctx.fillText(label, 0, 4 * u);
+        ctx.restore();
+        const ct = t - 1.1;
+        if (ct > 0 && ct < 1.8) sc.confetti.forEach(c => {
+          const px = cx + Math.cos(c.a) * c.v * ct, py = by + bh / 2 + Math.sin(c.a) * c.v * ct + 520 * u * ct * ct;
+          ctx.save(); ctx.globalAlpha = clamp(1 - ct / 1.8); ctx.translate(px, py); ctx.rotate(c.rot + ct * 6);
+          ctx.fillStyle = c.col; ctx.fillRect(-c.s / 2, -c.s / 4, c.s, c.s / 2); ctx.restore();
+        });
+        const bounce = Math.abs(Math.sin(t * 3.2)) * 26 * u;
+        ctx.font = `${Math.round(96 * u)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.globalAlpha = clamp((t - 1.3) / 0.4);
+        ctx.fillText("👆", cx + (rtl ? -1 : 1) * bw * 0.22, by + bh + 80 * u - bounce); ctx.globalAlpha = 1;
+      }
     } else if (layout === "orbit") {
       drawOrbit(ctx, sc, a.iconX, a.iconY, a.iconSize * 1.1, t);
       drawIconBadge(ctx, sc, a.iconX, a.iconY, a.iconSize * 0.9, t, 0.1, false);
@@ -552,10 +695,29 @@ export function createAnimatedRenderer(cfg) {
     }
   }
 
+  // Content emojis drift upward behind the text, so the motion always relates to the topic.
+  function drawFloaters(ctx, sc, t) {
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    sc.floats.forEach(f => {
+      const prog = (f.y + t * f.sp * 0.05) % 1;
+      const y = H * (1.1 - prog * 1.25), x = (f.x + Math.sin(t * 0.8 + f.ph) * 0.05) * W;
+      ctx.save(); ctx.globalAlpha = (0.16 + 0.2 * Math.sin(prog * Math.PI)) * (sc.image ? 1.2 : 1);
+      ctx.translate(x, y); ctx.rotate(f.rot + Math.sin(t + f.ph) * 0.25);
+      ctx.font = `${Math.round(f.sz)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+      ctx.fillText(f.e, 0, 0); ctx.restore();
+    });
+  }
+
   function drawScene(ctx, sc, ltMs) {
     const t = ltMs / 1000;
+    const prog = clamp(t / (sc.dur / 1000 + 0.7));
     ctx.save();
+    // slow camera push + drift over the whole scene
+    ctx.translate(W / 2, H / 2);
+    const z = 1.035 + 0.05 * prog; ctx.scale(z, z);
+    ctx.translate(-W / 2 + Math.sin(t * 0.5 + sc.i) * 16 * u, -H / 2 + Math.cos(t * 0.4 + sc.i) * 10 * u);
     drawBackground(ctx, sc, t);
+    drawFloaters(ctx, sc, t);
     ctx.textBaseline = "middle"; ctx.textAlign = "center";
     drawForeground(ctx, sc, t);
     ctx.restore();

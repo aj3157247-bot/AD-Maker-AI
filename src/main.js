@@ -1,5 +1,5 @@
 import "./style.css";
-import { buildLocalStoryboard, normalizeStoryboard, createAnimatedRenderer } from "./animation.js";
+import { buildLocalStoryboard, normalizeStoryboard, enrichStoryboard, createAnimatedRenderer } from "./animation.js";
 
 const state = {
   assets: [],
@@ -56,6 +56,7 @@ function sanitizeSpoken(text) {
     .replace(/^[ \t]*(?:[-•–]|\d+[.)])[ \t]+/gm, "");
   const label = "(?:تبلیغ\\s*شما|تبلیغ\\s*جدید|آگهی\\s*شما|your\\s+ad(?:vertisement)?|voice[- ]?over(?:\\s+script)?|script)";
   s = s.replace(new RegExp("(^|[.!?؟؛\\n])\\s*" + label + "\\s*[:：\\-–—.،,]\\s*", "giu"), "$1 ");
+  s = s.replace(/([^\s.!?؟؛:،,…])[ \t]*\n+[ \t]*/g, "$1. ");
   return s.replace(/\s*\n\s*/g, " ").replace(/[ \t]{2,}/g, " ").trim();
 }
 function isRtlLang() { return ["fa", "ps", "ar", "ur"].includes(state.language); }
@@ -1349,7 +1350,7 @@ $("#videoAnalysisBtn").onclick = async () => {
 $("#music").onchange = e => { const f = e.target.files[0]; $("#musicName").textContent = f ? f.name : "اختیاری"; };
 $("#lang").onchange = e => { state.language = e.target.value; setDir(); $("#brand").placeholder = t("brandPlaceholder"); $("#desc").placeholder = t("descPlaceholder"); };
 $("#duration").onchange = e => { if (e.target.value === "auto") { state.durationAuto = true; state.duration = 30; } else { state.durationAuto = false; state.duration = +e.target.value; } };
-state.duration = 30;
+$("#duration").setAttribute("autocomplete", "off"); $("#duration").value = "auto"; state.duration = 30; state.durationAuto = true;
 $("#brandColor").oninput = e => { state.brandColor = e.target.value; $("#colorHex").textContent = e.target.value.toUpperCase(); document.documentElement.style.setProperty("--brand", e.target.value); };
 
 function updatePlatformUI() {
@@ -2031,6 +2032,7 @@ async function prepareAnimation() {
     log("استوری‌بورد AI در دسترس نبود؛ طراح صحنهٔ داخلی استفاده شد.", "info");
   }
   if (!sb) sb = buildLocalStoryboard(script);
+  enrichStoryboard(sb, $("#desc")?.value || "");
   state.storyboard = sb;
   state.sceneImages = [];
   if (state.aiImages && state.imageAI !== false) {

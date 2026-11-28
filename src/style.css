@@ -375,3 +375,20 @@ body{font-size:14px}
 .asset-item img, .asset-item .video-thumb { width: 100%; height: 58px; display: block; object-fit: cover; }
 .asset-item .asset-duration { position: absolute; left: 4px; right: 4px; bottom: 3px; display: flex; align-items: center; justify-content: center; gap: 3px; color: #cbd0dc; font-size: 9px; white-space: nowrap; }
 .asset-item .asset-duration input { width: 38px; min-width: 0; padding: 2px 3px; border: 1px solid #454b5b; border-radius: 5px; background: #0b0d14; color: #fff; text-align: center; font-size: 10px; }
+
+
+/* v94: output-type / animation / quality controls (light workspace) */
+.seg-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.seg-opt{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:58px;padding:10px 8px;border-radius:14px;border:1px solid #e0e6f1;background:#f8faff;color:#53617a;font:inherit;font-size:12.5px;font-weight:700;line-height:1.5;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;box-shadow:none}
+.seg-opt small{display:block;font-size:10.5px;font-weight:500;color:#8a96aa}
+.seg-opt.active{background:#eff0ff;border-color:#aeb5f7;color:#3844bd}
+.seg-opt.active small{color:#6670d6}
+.anim-options{margin-top:10px;padding:12px;border:1px solid #e1e5fb;border-radius:14px;background:#f7f8ff}
+.anim-options[hidden]{display:none}
+.anim-options .hint{margin:0 0 4px;font-size:11.5px;line-height:1.8;color:#66748e}
+.anim-options .seg-opt{min-height:46px}
+.anim-toggle{display:flex;align-items:flex-start;gap:9px;margin-top:12px;font-size:12px;font-weight:600;color:#35435c;cursor:pointer}
+.anim-toggle input{width:18px;height:18px;margin-top:2px;accent-color:#5b63e8;flex:none}
+.anim-toggle small{display:block;margin-top:3px;font-size:10.5px;font-weight:500;line-height:1.7;color:#7e8ba2}
+.output-type-field .field-title,.quality-field .field-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.output-type-field .field-title span,.quality-field .field-title span{font-size:11px;color:#6670d6}
