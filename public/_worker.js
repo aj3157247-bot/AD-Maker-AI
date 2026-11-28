@@ -903,6 +903,7 @@ function sanitizeSpoken(text) {
     .replace(/^[ \t]*(?:[-•–]|\d+[.)])[ \t]+/gm, "");
   const label = "(?:تبلیغ\\s*شما|تبلیغ\\s*جدید|آگهی\\s*شما|your\\s+ad(?:vertisement)?|voice[- ]?over(?:\\s+script)?|script)";
   s = s.replace(new RegExp("(^|[.!?؟؛\\n])\\s*" + label + "\\s*[:：\\-–—.،,]\\s*", "giu"), "$1 ");
+  s = s.replace(/([^\s.!?؟؛:،,…])[ \t]*\n+[ \t]*/g, "$1. ");
   return s.replace(/\s*\n\s*/g, " ").replace(/[ \t]{2,}/g, " ").trim();
 }
 
