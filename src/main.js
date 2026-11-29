@@ -2022,6 +2022,12 @@ async function synthesizeStoryVoices(story) {
   await Promise.all([worker(), worker()]);
   if (fatal) throw fatal;
   const used = new Set(out.map(r => r.voice).filter(Boolean));
+  const byRole = {};
+  out.forEach(r => { byRole[r.role] = r.voice || r.provider; });
+  log("صدای هر نقش: " + Object.entries(byRole).map(([role, v]) => `${ROLE_LABEL[role] || role} ← ${v}`).join(" · "));
+  const FEMALE = ["girl", "woman", "child"], MALE = ["man", "boy"];
+  const fv = new Set(FEMALE.map(r => byRole[r]).filter(Boolean)), mv = new Set(MALE.map(r => byRole[r]).filter(Boolean));
+  if ([...fv].some(v => mv.has(v))) log("⚠️ برای یکی از نقش‌ها صدای هم‌جنس پیدا نشد و صدای نقش دیگر استفاده شد. Voice IDهای ELEVENLABS_VOICE_* را بررسی کن.", "error");
   log(`صدای ${out.length} دیالوگ ساخته شد (${used.size || 1} صدای مختلف · ${out[0]?.provider || "TTS"}).`, "success");
   return out;
 }
