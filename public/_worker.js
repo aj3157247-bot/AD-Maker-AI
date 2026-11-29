@@ -1021,7 +1021,9 @@ async function tts(request, env) {
       const configuredVoice = env.ELEVENLABS_VOICE_ID || '';
       const role = String(b.role || '').toLowerCase();
       const roleVoice = ROLE_VOICES[role] ? (env[ROLE_VOICE_ENV[role]] || ROLE_VOICES[role]) : '';
-      const voices = [...new Set([roleVoice, configuredVoice, 'JBFqnCBsd6RMkjVDRZzb'].filter(Boolean))];
+      let voices = [...new Set([roleVoice, configuredVoice, 'JBFqnCBsd6RMkjVDRZzb'].filter(Boolean))];
+      // A character must never fall back to a voice of the other gender.
+      if (roleVoice) voices = await roleVoiceCandidates(env, role, roleVoice);
 
       let lastError = null;
       for (const voice of voices) {
@@ -1071,7 +1073,7 @@ async function tts(request, env) {
 
     // 3) OpenRouter TTS fallback. The existing OPENROUTER_API_KEY can route to
     // Google's current Gemini 3.8 Flash-Lite TTS without another secret.
-    if (env.OPENROUTER_API_KEY) {
+    if (env.OPENROUTER_API_KEY && !b.role) {
       const result = await openRouterTtsFallback(env.OPENROUTER_API_KEY, text, language);
       if (result.ok) return json(result.data);
       errors.push({ provider: 'openrouter-tts', status: result.status || 502, code: result.code || 'openrouter_tts_failed', detail: result.detail || '' });
@@ -1080,7 +1082,7 @@ async function tts(request, env) {
     // 4) Cloudflare Workers AI last resort. This uses the existing AI binding;
     // no additional secret is required. If the selected language is unsupported,
     // the provider simply fails and the detailed provider list is returned.
-    if (env.AI) {
+    if (env.AI && !b.role) {
       const result = await cloudflareTtsFallback(env.AI, text, language);
       if (result.ok) return json(result.data);
       errors.push({ provider: 'cloudflare-tts', status: result.status || 502, code: result.code || 'cloudflare_tts_failed', detail: result.detail || '' });
@@ -1519,4 +1521,29 @@ ${scenario}`;
   } catch (e) {
     return json({ ok: false, error: "story_failed", detail: String(e?.errors?.[0]?.message || e?.message || e) }, 502);
   }
+}
+
+
+// Voice candidates for a character role, always of the matching gender.
+// Order: the configured/default voice, voices of this account with the right gender label, then known premade voices.
+const FEMALE_VOICES = ["EXAVITQu4vr4xnSDxMzW", "21m00Tcm4TlvDq8ikWAM", "MF3mGyEYCl7XYWbV9V6O", "AZnzlk1XvdvUeBnXmlld"];
+const MALE_VOICES = ["pNInz6obpgDQGcFmaJgB", "TxGEqnHWrfWFTfGW9XjX", "ErXwobaYiN019PkySvjV", "yoZ06aMxZJJ28mfd3POQ", "VR6AewLTigWG4xSOukaG"];
+let accountVoiceCache = { at: 0, voices: [] };
+
+async function roleVoiceCandidates(env, role, first) {
+  const female = role === "girl" || role === "woman" || role === "child";
+  const young = role === "girl" || role === "boy" || role === "child";
+  let found = [];
+  try {
+    if (Date.now() - accountVoiceCache.at > 600000) {
+      const r = await fetch("https://api.elevenlabs.io/v1/voices", { headers: { "xi-api-key": env.ELEVENLABS_API_KEY } });
+      if (r.ok) accountVoiceCache = { at: Date.now(), voices: (await r.json())?.voices || [] };
+      else accountVoiceCache = { at: Date.now() - 540000, voices: [] };
+    }
+    found = accountVoiceCache.voices
+      .filter(v => String(v?.labels?.gender || "").toLowerCase() === (female ? "female" : "male"))
+      .sort((a, b) => (b.category === "premade") - (a.category === "premade") || (young ? (String(b?.labels?.age) === "young") - (String(a?.labels?.age) === "young") : 0))
+      .slice(0, 4).map(v => v.voice_id);
+  } catch (_) {}
+  return [...new Set([first, ...found, ...(female ? FEMALE_VOICES : MALE_VOICES)].filter(Boolean))];
 }
