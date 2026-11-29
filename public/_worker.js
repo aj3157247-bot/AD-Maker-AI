@@ -1073,8 +1073,8 @@ async function tts(request, env) {
 
     // 3) OpenRouter TTS fallback. The existing OPENROUTER_API_KEY can route to
     // Google's current Gemini 3.8 Flash-Lite TTS without another secret.
-    if (env.OPENROUTER_API_KEY && !b.role) {
-      const result = await openRouterTtsFallback(env.OPENROUTER_API_KEY, text, language);
+    if (env.OPENROUTER_API_KEY) {
+      const result = await openRouterTtsFallback(env.OPENROUTER_API_KEY, text, language, String(b.role || '').toLowerCase());
       if (result.ok) return json(result.data);
       errors.push({ provider: 'openrouter-tts', status: result.status || 502, code: result.code || 'openrouter_tts_failed', detail: result.detail || '' });
     }
@@ -1082,7 +1082,7 @@ async function tts(request, env) {
     // 4) Cloudflare Workers AI last resort. This uses the existing AI binding;
     // no additional secret is required. If the selected language is unsupported,
     // the provider simply fails and the detailed provider list is returned.
-    if (env.AI && !b.role) {
+    if (env.AI) {
       const result = await cloudflareTtsFallback(env.AI, text, language);
       if (result.ok) return json(result.data);
       errors.push({ provider: 'cloudflare-tts', status: result.status || 502, code: result.code || 'cloudflare_tts_failed', detail: result.detail || '' });
@@ -1093,9 +1093,9 @@ async function tts(request, env) {
       audio: null,
       fallback: true,
       error: quota ? 'elevenlabs_quota_exhausted_all_fallbacks_failed' : 'all_tts_providers_failed',
-      detail: quota
+      detail: (quota
         ? 'اعتبار ElevenLabs کافی نیست؛ مسیرهای جایگزین گویندگی نیز موفق نشدند.'
-        : 'هیچ سرویس گویندگی فعال نتوانست صدا تولید کند.',
+        : 'هیچ سرویس گویندگی فعال نتوانست صدا تولید کند.') + ' [' + errors.map(e => `${e.provider}: ${e.status || ''} ${String(e.detail || e.code || '').replace(/\s+/g, ' ').slice(0, 110)}`).join(' | ') + ']',
       providers: errors,
       characters: text.length
     }, 502);
@@ -1158,7 +1158,7 @@ function extractInteractionAudio(data) {
   return null;
 }
 
-async function openRouterTtsFallback(apiKey, text, language) {
+async function openRouterTtsFallback(apiKey, text, language, role = '') {
   try {
     const chunks = splitTtsText(text, 3500);
     const parts = [];
@@ -1173,7 +1173,7 @@ async function openRouterTtsFallback(apiKey, text, language) {
         body: JSON.stringify({
           model: 'google/gemini-3.8-flash-lite-tts',
           input: chunk,
-          voice: 'Kore',
+          voice: GEMINI_ROLE_VOICES[role] || 'Kore',
           response_format: 'mp3'
         })
       });
