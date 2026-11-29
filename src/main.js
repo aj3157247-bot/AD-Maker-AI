@@ -1,4 +1,5 @@
 import "./style.css";
+import { normalizeStory, buildLocalStory, buildTimeline, computeEnvelope, createStoryRenderer } from "./story.js";
 import { buildLocalStoryboard, normalizeStoryboard, enrichStoryboard, createAnimatedRenderer } from "./animation.js";
 
 const state = {
@@ -33,7 +34,11 @@ const state = {
   aiImages: true,
   imageAI: null,
   storyboard: null,
-  sceneImages: []
+  sceneImages: [],
+  hijab: true,
+  story: null,
+  storyTl: null,
+  storyEnvs: null
 };
 
 const $ = (s) => document.querySelector(s);
@@ -155,21 +160,20 @@ function renderShell() {
           </div>
 
           <div class="field focus-core output-type-field">
-            <div class="field-title"><label>نوع تولید</label><span id="outputTypeState">تبلیغ با رسانه‌های من</span></div>
-            <div class="seg-grid">
-              <button type="button" class="seg-opt active" data-output-type="media">🎬 تبلیغ با عکس و ویدئوی من<small>رسانه‌های خودت + گویندگی</small></button>
-              <button type="button" class="seg-opt" data-output-type="animation">🎞️ ویدئو و انیمیشن از روی متن<small>فقط توضیحات را بنویس</small></button>
+            <div class="section-tabs">
+              <button type="button" class="section-tab active" data-section="media"><b>بخش ۱</b><span>🎬 تبلیغ با عکس و ویدئوی من</span><small>گویندگی روی رسانه‌های خودت</small></button>
+              <button type="button" class="section-tab" data-section="story"><b>بخش ۲</b><span>🎭 انیمیشن داستانی</span><small>شخصیت‌ها با صدای خودشان</small></button>
             </div>
-            <div id="animOptions" class="anim-options" hidden>
-              <div class="hint">AI از روی توضیحاتت استوری‌بورد می‌سازد، صحنه‌های متحرک و تصویر طراحی می‌کند و همان متن را گویندگی می‌کند. اگر عکس هم اضافه کنی، پس‌زمینهٔ صحنه‌ها می‌شود.</div>
-              <div class="seg-grid">
-                <button type="button" class="seg-opt active" data-anim-style="neon">نئون سینمایی</button>
-                <button type="button" class="seg-opt" data-anim-style="aurora">شفق گرادیان</button>
-                <button type="button" class="seg-opt" data-anim-style="clean">مینیمال روشن</button>
-                <button type="button" class="seg-opt" data-anim-style="pop">رنگی و شاد</button>
-              </div>
-              <label class="anim-toggle"><input type="checkbox" id="aiImagesToggle" checked><span>تصویرسازی هوشمند برای هر صحنه<small id="aiImagesNote">در حال بررسی سرویس تصویر...</small></span></label>
+          </div>
+
+          <div id="storyPanel" class="story-panel focus-core" hidden>
+            <div class="field">
+              <div class="field-title"><label for="storyDesc">سناریوی انیمیشن <span class="req">*</span></label></div>
+              <textarea id="storyDesc" rows="6" placeholder="مثلاً: یک دختر دنبال فیلم‌ها با دوبله فارسی است اما پیدا نمی‌کند. یک پسر به او می‌گوید اپلیکیشن و وب‌سایت VidPik را استفاده کند و راحت فیلم، سریال و انیمیشن‌ها را با دوبله فارسی دانلود کند."></textarea>
+              <div class="hint">شخصیت‌ها را بنویس (دختر، پسر، مرد، زن، کودک) و ماجرا را توضیح بده. AI سناریو را تحلیل می‌کند، گفتگو می‌نویسد و هر شخصیت با صدای خودش حرف می‌زند.</div>
             </div>
+            <label class="anim-toggle"><input type="checkbox" id="hijabToggle" checked><span>روسری برای شخصیت‌های زن و دختر</span></label>
+            <div class="voice-legend"><span>🧔 مرد</span><span>👩 زن</span><span>👦 پسر</span><span>👧 دختر</span><span>🧒 کودک</span></div>
           </div>
 
           <div class="field creation-mode-field focus-script">
@@ -1399,34 +1403,28 @@ function bindSubtitleControls() {
 
 function bindStudioOptions() {
   const apply = () => {
-    const anim = state.buildMode === "animation";
-    $$(".seg-opt[data-output-type]").forEach(b => { const on = (b.dataset.outputType === "animation") === anim; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
-    $$(".seg-opt[data-anim-style]").forEach(b => b.classList.toggle("active", b.dataset.animStyle === state.animStyle));
+    const story = state.buildMode === "story";
+    $$(".section-tab").forEach(b => { const on = (b.dataset.section === "story") === story; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+    const panel = $("#storyPanel"); if (panel) panel.hidden = !story;
+    const descField = $("#desc")?.closest(".field"); if (descField) descField.style.display = story ? "none" : "";
+    const durField = $("#duration")?.closest(".field"); if (durField) durField.style.display = story ? "none" : "";
+    $$(".quality-field").forEach(x => { const q = $("#qualityState"); if (q) q.textContent = state.quality === "hd" ? "کیفیت بالا · 1080p" : "روان · 720p"; });
     $$(".seg-opt[data-quality]").forEach(b => b.classList.toggle("active", b.dataset.quality === state.quality));
-    const box = $("#animOptions"); if (box) box.hidden = !anim;
-    const lbl = $("#outputTypeState"); if (lbl) lbl.textContent = anim ? "ویدئو و انیمیشن از متن" : "تبلیغ با رسانه‌های من";
-    const q = $("#qualityState"); if (q) q.textContent = state.quality === "hd" ? "کیفیت بالا · 1080p" : "روان · 720p";
-    if (anim && $("#scriptBtn")) $("#scriptBtn").textContent = "🎞️ ساخت ویدئوی انیمیشنی با AI";
+    if (story && $("#scriptBtn")) $("#scriptBtn").textContent = "🎭 ساخت انیمیشن داستانی";
   };
-  $$(".seg-opt[data-output-type]").forEach(b => {
+  $$(".section-tab").forEach(b => {
     b.onclick = e => {
       e.preventDefault();
-      state.buildMode = b.dataset.outputType === "animation" ? "animation" : "pro";
+      state.buildMode = b.dataset.section === "story" ? "story" : "pro";
       state.scriptMode = "ai";
       $$(".creation-mode[data-build-mode]").forEach(x => x.classList.toggle("active", x.dataset.buildMode === state.buildMode));
       updateBuildModeUI(); apply();
-      log(state.buildMode === "animation" ? "حالت «ویدئو و انیمیشن از روی متن» فعال شد." : "حالت تبلیغ با رسانه‌های خودت فعال شد.", "success");
+      log(state.buildMode === "story" ? "بخش ۲: انیمیشن داستانی فعال شد." : "بخش ۱: تبلیغ با رسانه‌های خودت فعال شد.", "success");
     };
   });
-  $$(".seg-opt[data-anim-style]").forEach(b => { b.onclick = e => { e.preventDefault(); state.animStyle = b.dataset.animStyle; apply(); }; });
   $$(".seg-opt[data-quality]").forEach(b => { b.onclick = e => { e.preventDefault(); state.quality = b.dataset.quality; apply(); }; });
-  const tg = $("#aiImagesToggle"); if (tg) tg.onchange = () => { state.aiImages = tg.checked; };
+  const hj = $("#hijabToggle"); if (hj) hj.onchange = () => { state.hijab = hj.checked; };
   apply();
-  fetch("/api/health", { cache: "no-store" }).then(r => r.json()).then(h => {
-    state.imageAI = !!h?.imageAIConfigured;
-    const n = $("#aiImagesNote");
-    if (n) n.textContent = state.imageAI ? "برای هر صحنه یک تصویر AI ساخته می‌شود (چند ثانیه بیشتر)." : "فعلاً سرویس تصویر فعال نیست (Workers AI با نام AI یا GEMINI_API_KEY لازم است)؛ از طراحی متحرک داخلی استفاده می‌شود.";
-  }).catch(() => { const n = $("#aiImagesNote"); if (n) n.textContent = "اگر سرویس تصویر فعال نباشد، طراحی متحرک داخلی جایگزین می‌شود."; });
 }
 
 function bindChoiceControls() {
@@ -1542,6 +1540,7 @@ $("#demoBtn").onclick = () => {
 
 $("#scriptBtn").onclick = async () => {
   if (state.busy) return;
+  if (state.buildMode === "story") return runStoryPipeline();
   const brand = brandName(), desc = $("#desc").value.trim();
   const customScript = $("#customScript").value.trim();
   state.customScript = customScript;
@@ -1983,6 +1982,119 @@ function attachHiddenVideo(v) {
   } catch (_) {}
 }
 
+// ===================== Part 2: animated character story =====================
+const ROLE_LABEL = { man: "مرد", woman: "زن", boy: "پسر", girl: "دختر", child: "کودک" };
+
+// Different voices come from the server (one per role). If the provider could not give
+// distinct voices, a small pitch change keeps the characters apart; a child is always a bit higher.
+function roleRate(role, provider) {
+  if (/eleven/i.test(provider || "")) return ({ child: 1.18, boy: 1.05 })[role] || 1;
+  return ({ man: 0.92, woman: 1.0, girl: 1.1, boy: 1.06, child: 1.25 })[role] || 1;
+}
+
+async function fetchLineAudio(text, role) {
+  const j = await api("/api/tts", { text, language: state.language, role }, 90000);
+  let blob = null;
+  if (j.audio) blob = base64ToBlob(j.audio, j.mime || "audio/mpeg");
+  else if (j.audioParts?.length) blob = await mergeAudioParts(j.audioParts, j.mime || "audio/mpeg");
+  if (!blob?.size) throw new Error(j?.detail || "صدای این دیالوگ ساخته نشد.");
+  return { blob, provider: j.provider || "", voice: j.voice || "" };
+}
+
+async function synthesizeStoryVoices(story) {
+  const lines = story.scenes.flatMap(sc => sc.lines);
+  const roleOf = id => story.characters.find(c => c.id === id)?.type || "man";
+  const out = new Array(lines.length);
+  let next = 0, done = 0, fatal = null;
+  const worker = async () => {
+    while (next < lines.length && !fatal) {
+      const i = next++, l = lines[i];
+      let res = null, err = null;
+      for (let a = 0; a < 2 && !res; a++) {
+        try { res = await fetchLineAudio(l.text, roleOf(l.who)); } catch (e) { err = e; await wait(900); }
+      }
+      if (!res) { fatal = err || new Error("ساخت صدا ناموفق بود."); return; }
+      out[i] = { ...res, role: roleOf(l.who) };
+      done++;
+      setProgress(40 + (done / lines.length) * 22, "گویندگی شخصیت‌ها", `${done} از ${lines.length} دیالوگ با صدای شخصیت خودش ساخته شد`);
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  if (fatal) throw fatal;
+  const used = new Set(out.map(r => r.voice).filter(Boolean));
+  log(`صدای ${out.length} دیالوگ ساخته شد (${used.size || 1} صدای مختلف · ${out[0]?.provider || "TTS"}).`, "success");
+  return out;
+}
+
+async function mixStoryAudio(story, results) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  try {
+    const bufs = [];
+    for (const r of results) bufs.push(await ctx.decodeAudioData(await r.blob.arrayBuffer()));
+    const rates = results.map(r => roleRate(r.role, r.provider));
+    const tl = buildTimeline(story, bufs.map((b, i) => b.duration / rates[i] * 1000));
+    const sr = 44100;
+    const off = new OfflineAudioContext(1, Math.ceil((tl.total / 1000 + 0.3) * sr), sr);
+    bufs.forEach((b, i) => {
+      const src = off.createBufferSource(); src.buffer = b; src.playbackRate.value = rates[i];
+      const g = off.createGain(); g.gain.value = 0.95;
+      src.connect(g).connect(off.destination); src.start(tl.lines[i].start / 1000);
+    });
+    const mixed = await off.startRendering();
+    return { voiceBlob: audioBufferToWav(mixed), tl, envs: bufs.map((b, i) => computeEnvelope(b, rates[i])) };
+  } finally { try { await ctx.close(); } catch (_) {} }
+}
+
+async function runStoryPipeline() {
+  if (state.busy) return;
+  const desc = ($("#storyDesc")?.value || "").trim();
+  if (!desc) { const msg = "سناریوی انیمیشن را بنویس."; setProgress(0, "اطلاعات ناقص", msg); log(msg, "error"); return; }
+  state.busy = true; state.generated = false; $("#scriptBtn").disabled = true; $("#renderBtn").disabled = true; $("#downloadBtn").disabled = true;
+  $("#resultActions").hidden = true; $("#scriptEditor").disabled = true; $("#editScript").disabled = true;
+  $("#log").innerHTML = ""; $("#stage").innerHTML = `<div class="processing"><div class="spinner"></div><strong>در حال ساخت انیمیشن داستانی...</strong><small>سناریو، گفتگو، صدای شخصیت‌ها و رندر</small></div>`;
+  $("#overallState").textContent = "● در حال تولید";
+  try {
+    setStage(0); setProgress(6, "تحلیل سناریو", "AI شخصیت‌ها و ماجرا را از روی توضیحاتت تحلیل می‌کند...");
+    log("🎭 AI در حال تحلیل سناریو و نوشتن گفتگوی شخصیت‌هاست...");
+    setStage(1);
+    let story = null;
+    try {
+      const res = await api("/api/story-script", { scenario: desc, language: state.language }, 70000);
+      story = normalizeStory(res?.story);
+      if (story) log(`گفتگو آماده شد (${res?.provider || "AI"}): ${story.characters.length} شخصیت، ${story.scenes.reduce((n, s2) => n + s2.lines.length, 0)} دیالوگ.`, "success");
+      else log("خروجی AI برای ساخت گفتگو کامل نبود.", "info");
+    } catch (e) { log(`AI گفتگو را نساخت (${String(e?.message || e).slice(0, 90)}).`, "info"); }
+    if (!story) {
+      story = buildLocalStory(desc);
+      if (!story) throw new Error("از سناریو شخصیت و گفتگو ساخته نشد. شخصیت‌ها (مثلاً دختر و پسر) و ماجرا را کامل‌تر بنویس.");
+      log("گفتگوی ساده از روی متن خودت ساخته شد؛ برای گفتگوی طبیعی‌تر، سرویس AI متن را فعال کن.", "info");
+    }
+    setProgress(36, "گفتگو", `${story.characters.map(c => ROLE_LABEL[c.type]).join("، ")} در ${story.scenes.length} صحنه`);
+    state.story = story;
+    state.script = story.scenes.flatMap(sc => sc.lines).map(l => `${ROLE_LABEL[story.characters.find(c => c.id === l.who)?.type] || ""}: ${l.text}`).join("\n");
+    $("#scriptEditor").value = state.script; updateScriptMeta(state.script, "AI");
+
+    setStage(2); setProgress(40, "گویندگی شخصیت‌ها", "هر شخصیت با صدای خودش...");
+    const results = await synthesizeStoryVoices(story);
+
+    setStage(3); setProgress(64, "صحنه‌ها", "ترکیب صدا و زمان‌بندی انیمیشن...");
+    const mixed = await mixStoryAudio(story, results);
+    state.voiceBlob = mixed.voiceBlob; state.storyTl = mixed.tl; state.storyEnvs = mixed.envs;
+    state.durationAuto = true; state.duration = Math.ceil(mixed.tl.total / 1000);
+    state.generated = true;
+    await performRender(true);
+  } catch (e) {
+    const message = friendlyRenderError(e);
+    $("#overallState").textContent = "● خطا";
+    setProgress(0, "ساخت ناموفق بود", message);
+    log(`ساخت انیمیشن ناموفق بود: ${message}`, "error");
+    $("#stage").innerHTML = `<div class="processing"><strong>ساخت انیمیشن ناموفق بود</strong><small>${message}</small></div>`;
+  } finally {
+    state.busy = false; $("#scriptBtn").disabled = false; $("#scriptEditor").disabled = false; $("#editScript").disabled = false;
+  }
+}
+
 // Resolve with the first pool result that really contains a script (null after the timeout).
 function firstUsablePool(promises, timeoutMs) {
   return new Promise(resolve => {
@@ -2079,6 +2191,7 @@ async function generateSceneImages(sb) {
 async function renderVideo(voiceBlob) {
   if (!voiceBlob || !voiceBlob.size) throw new Error("گویندگی صوتی آماده نیست؛ ابتدا گویندگی AI را با موفقیت بساز.");
   const animMode = state.buildMode === "animation";
+  const storyMode = state.buildMode === "story" && !!state.story && !!state.storyTl;
   const ratio = outputRatio(state.platform);
   // Logical size (all drawing code uses these units). The real canvas is scaled down in
   // "smooth" mode: 720p is encoded in real time on phones without dropped frames, 1080p is not.
@@ -2098,7 +2211,7 @@ async function renderVideo(voiceBlob) {
 
   const media = [];
   const urls = [];
-  for (const f of state.assets) {
+  for (const f of storyMode ? [] : state.assets) {
     if (animMode && isVideoFile(f)) { log(`در حالت انیمیشن فقط عکس‌ها به‌عنوان پس‌زمینه استفاده می‌شوند؛ «${f.name}» رد شد.`, "info"); continue; }
     const objectUrl = URL.createObjectURL(f);
     urls.push(objectUrl);
@@ -2208,7 +2321,15 @@ async function renderVideo(voiceBlob) {
     } else {
       log(`${media.length || 1} صحنه برای ${Math.round(total / 1000)} ثانیه تنظیم شد (${canvas.width}×${canvas.height}).`, "success");
     }
-    const captions = buildCaptionTimeline(state.script, voiceDuration);
+    let storyR = null, captions;
+    if (storyMode) {
+      const vms = voiceDuration * 1000;
+      storyR = createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang() });
+      captions = []; let prev = 0;
+      state.storyTl.lines.forEach(l => { const a = Math.min(1, l.start / vms), b = Math.min(1, l.end / vms); if (a > prev) captions.push({ text: "", start: prev, end: a }); captions.push({ text: l.text, start: a, end: b }); prev = b; });
+      captions.push({ text: "", start: prev, end: 1.01 });
+      log(`${state.storyTl.scenes.length} صحنه با ${state.story.characters.length} شخصیت آماده رندر شد (${canvas.width}×${canvas.height}).`, "success");
+    } else captions = buildCaptionTimeline(state.script, voiceDuration);
     const rtl = isRtlLang();
 
     const sceneAt = elapsed => {
@@ -2287,7 +2408,9 @@ async function renderVideo(voiceBlob) {
       const caption = captionAt(captions, Math.min(elapsed, voiceDuration * 1000), voiceDuration * 1000);
       frameNo++;
 
-      if (anim) {
+      if (storyR) {
+        storyR.draw(ctx, elapsed);
+      } else if (anim) {
         anim.draw(ctx, elapsed);
       } else {
         const scene = sceneAt(elapsed);

@@ -392,3 +392,18 @@ body{font-size:14px}
 .anim-toggle small{display:block;margin-top:3px;font-size:10.5px;font-weight:500;line-height:1.7;color:#7e8ba2}
 .output-type-field .field-title,.quality-field .field-title{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .output-type-field .field-title span,.quality-field .field-title span{font-size:11px;color:#6670d6}
+
+
+/* v95: two sections (media ad / animated story) */
+.section-tabs{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.section-tab{display:flex;flex-direction:column;align-items:center;gap:3px;padding:12px 8px;border-radius:16px;border:1.5px solid #e0e6f1;background:#f8faff;color:#53617a;font:inherit;line-height:1.5;text-align:center;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.section-tab b{font-size:11px;font-weight:800;color:#8a96aa;letter-spacing:.3px}
+.section-tab span{font-size:13px;font-weight:800}
+.section-tab small{font-size:10.5px;font-weight:500;color:#8a96aa}
+.section-tab.active{background:linear-gradient(135deg,#eff0ff,#f6efff);border-color:#8f98f3;color:#3844bd;box-shadow:0 6px 18px rgba(99,102,241,.14)}
+.section-tab.active b,.section-tab.active small{color:#6670d6}
+.story-panel{display:block}
+.story-panel[hidden]{display:none}
+.story-panel textarea{width:100%;min-height:150px}
+.voice-legend{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.voice-legend span{padding:5px 10px;border-radius:999px;background:#f1f3ff;border:1px solid #dfe3fb;color:#4a55c9;font-size:11.5px;font-weight:700}
