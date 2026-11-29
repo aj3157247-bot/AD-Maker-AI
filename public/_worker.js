@@ -1055,7 +1055,7 @@ async function tts(request, env) {
           }
           if ([401, 402, 403].includes(lastError?.status)) break;
         }
-        if ([401, 402, 403].includes(lastError?.status)) break;
+        if (isFatalElevenError(lastError)) break;
       }
       if (lastError) errors.push({ provider: 'elevenlabs', status: lastError.status || 502, code: lastError.code || 'tts_failed', detail: lastError.message || '' });
     } else {
@@ -1473,14 +1473,14 @@ async function generateImage(request, env) {
 // ---------------------------------------------------------------------------
 // Animated story: characters, dialogue and one voice per character
 // ---------------------------------------------------------------------------
-// Default ElevenLabs premade voices per role. Override any of them with the secrets
+// Default ElevenLabs PREMADE voices per role (free plans cannot use library voices through the API). Override any of them with the secrets
 // ELEVENLABS_VOICE_MAN / _WOMAN / _BOY / _GIRL / _CHILD (e.g. to use a real child voice).
 const ROLE_VOICES = {
-  man: "pNInz6obpgDQGcFmaJgB",    // Adam
-  woman: "21m00Tcm4TlvDq8ikWAM",  // Rachel
-  boy: "TxGEqnHWrfWFTfGW9XjX",    // Josh
-  girl: "EXAVITQu4vr4xnSDxMzW",   // Bella
-  child: "MF3mGyEYCl7XYWbV9V6O"   // Elli (the browser raises the pitch a little for a child sound)
+  man: "nPczCjzI2devNBz1zQrb",    // Brian (premade)
+  woman: "EXAVITQu4vr4xnSDxMzW",  // Sarah (premade)
+  boy: "TX3LPaxmHKxFdv7VOQHJ",    // Liam (premade)
+  girl: "cgSgspJ2msm6clMCkdW9",   // Jessica (premade)
+  child: "pFZP5JQG7iQjIQuC4Bku"   // Lily (premade; the browser raises the pitch a little)
 };
 const ROLE_VOICE_ENV = { man: "ELEVENLABS_VOICE_MAN", woman: "ELEVENLABS_VOICE_WOMAN", boy: "ELEVENLABS_VOICE_BOY", girl: "ELEVENLABS_VOICE_GIRL", child: "ELEVENLABS_VOICE_CHILD" };
 const GEMINI_ROLE_VOICES = { man: "Charon", woman: "Kore", boy: "Puck", girl: "Leda", child: "Zephyr" };
@@ -1526,8 +1526,8 @@ ${scenario}`;
 
 // Voice candidates for a character role, always of the matching gender.
 // Order: the configured/default voice, voices of this account with the right gender label, then known premade voices.
-const FEMALE_VOICES = ["EXAVITQu4vr4xnSDxMzW", "21m00Tcm4TlvDq8ikWAM", "MF3mGyEYCl7XYWbV9V6O", "AZnzlk1XvdvUeBnXmlld"];
-const MALE_VOICES = ["pNInz6obpgDQGcFmaJgB", "TxGEqnHWrfWFTfGW9XjX", "ErXwobaYiN019PkySvjV", "yoZ06aMxZJJ28mfd3POQ", "VR6AewLTigWG4xSOukaG"];
+const FEMALE_VOICES = ["EXAVITQu4vr4xnSDxMzW", "cgSgspJ2msm6clMCkdW9", "FGY2WhTYpPnrIDTdsKH5", "Xb7hH8MSUJpSbSDYk0k2", "XrExE9yKIg1WjnnlVkGX", "pFZP5JQG7iQjIQuC4Bku", "XB0fDUnXU5powFXDhCwa", "9BWtsMINqrJLrRacOk9x"];
+const MALE_VOICES = ["nPczCjzI2devNBz1zQrb", "JBFqnCBsd6RMkjVDRZzb", "onwK4e9ZLuTAKqWW03F9", "CwhRBWXzGAHq8TQ4Fs17", "IKne3meq5aSn9XLyUdCD", "cjVigY5qzO86Huf0OWal", "TX3LPaxmHKxFdv7VOQHJ", "bIHbv24MWmeRgasZH58o"];
 let accountVoiceCache = { at: 0, voices: [] };
 
 async function roleVoiceCandidates(env, role, first) {
@@ -1546,4 +1546,12 @@ async function roleVoiceCandidates(env, role, first) {
       .slice(0, 4).map(v => v.voice_id);
   } catch (_) {}
   return [...new Set([first, ...found, ...(female ? FEMALE_VOICES : MALE_VOICES)].filter(Boolean))];
+}
+
+// 401/403 (bad key, missing permission) stop everything. A 402 about a library voice only skips that voice.
+function isFatalElevenError(e) {
+  if (!e) return false;
+  if (e.status === 401 || e.status === 403) return true;
+  if (e.status === 402) return !/library|voice/i.test(String(e.message || e.detail || ''));
+  return false;
 }
