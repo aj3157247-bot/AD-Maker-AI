@@ -2022,6 +2022,7 @@ async function synthesizeStoryVoices(story) {
   await Promise.all([worker(), worker()]);
   if (fatal) throw fatal;
   const used = new Set(out.map(r => r.voice).filter(Boolean));
+  if (out.some(r => !/eleven/i.test(r.provider))) log("ElevenLabs در دسترس نبود (احتمالاً اعتبار تمام شده)؛ از صدای جایگزین استفاده شد. جنسیت و کیفیت صدا ممکن است کامل نباشد؛ برای بهترین نتیجه اعتبار ElevenLabs را شارژ کن.", "info");
   const byRole = {};
   out.forEach(r => { byRole[r.role] = r.voice || r.provider; });
   log("صدای هر نقش: " + Object.entries(byRole).map(([role, v]) => `${ROLE_LABEL[role] || role} ← ${v}`).join(" · "));
