@@ -17,6 +17,7 @@ export default {
     if (url.pathname === "/api/analyze-video/groq-fallback" && request.method === "POST") return groqVideoFallback(request, env);
     if (url.pathname === "/api/tts" && request.method === "POST") return tts(request, env);
     if (url.pathname === "/api/storyboard" && request.method === "POST") return storyboard(request, env);
+    if (url.pathname === "/api/story-script" && request.method === "POST") return storyScript(request, env);
     if (url.pathname === "/api/generate-image" && request.method === "POST") return generateImage(request, env);
     return env.ASSETS.fetch(request);
   }
@@ -1018,7 +1019,9 @@ async function tts(request, env) {
         ? [{ id: 'eleven_v3', maxChars: 4200 }]
         : [{ id: 'eleven_flash_v2_5', maxChars: 12000 }, { id: 'eleven_v3', maxChars: 4200 }];
       const configuredVoice = env.ELEVENLABS_VOICE_ID || '';
-      const voices = [...new Set([configuredVoice, 'JBFqnCBsd6RMkjVDRZzb'].filter(Boolean))];
+      const role = String(b.role || '').toLowerCase();
+      const roleVoice = ROLE_VOICES[role] ? (env[ROLE_VOICE_ENV[role]] || ROLE_VOICES[role]) : '';
+      const voices = [...new Set([roleVoice, configuredVoice, 'JBFqnCBsd6RMkjVDRZzb'].filter(Boolean))];
 
       let lastError = null;
       for (const voice of voices) {
@@ -1061,7 +1064,7 @@ async function tts(request, env) {
     // GEMINI_API_KEY. It explicitly supports Persian (Afghanistan) and Southern
     // Pashto, and returns standard WAV audio.
     if (env.GEMINI_API_KEY) {
-      const result = await geminiTtsFallback(env.GEMINI_API_KEY, text, language);
+      const result = await geminiTtsFallback(env.GEMINI_API_KEY, text, language, String(b.role || '').toLowerCase());
       if (result.ok) return json(result.data);
       errors.push({ provider: 'gemini-tts', status: result.status || 502, code: result.code || 'gemini_tts_failed', detail: result.detail || '' });
     }
@@ -1099,7 +1102,7 @@ async function tts(request, env) {
   }
 }
 
-async function geminiTtsFallback(apiKey, text, language) {
+async function geminiTtsFallback(apiKey, text, language, role = '') {
   try {
     const chunks = splitTtsText(text, 3500);
     const parts = [];
@@ -1114,11 +1117,11 @@ async function geminiTtsFallback(apiKey, text, language) {
             content: [{
               type: 'text',
               text: chunk,
-              annotations: [{ type: 'speech_metadata', style: 'warm, natural, clear, professional advertising narration' }]
+              annotations: [{ type: 'speech_metadata', style: role ? 'natural, expressive conversational dialogue spoken by a ' + role : 'warm, natural, clear, professional advertising narration' }]
             }]
           }],
           response_format: { type: 'audio', mime_type: 'audio/wav' },
-          generation_config: { speech_config: [{ voice: 'Kore' }] }
+          generation_config: { speech_config: [{ voice: GEMINI_ROLE_VOICES[role] || 'Kore' }] }
         })
       });
       if (!response.ok) return { ok: false, status: response.status, code: 'gemini_tts_http_error', detail: await safeGoogleError(response) };
@@ -1461,5 +1464,59 @@ async function generateImage(request, env) {
     return json({ ok: false, error: errors.length ? "image_generation_failed" : "no_image_provider", providers: errors }, errors.length ? 502 : 503);
   } catch (e) {
     return json({ ok: false, error: "image_server_error", detail: String(e?.message || e), providers: errors }, 500);
+  }
+}
+
+
+// ---------------------------------------------------------------------------
+// Animated story: characters, dialogue and one voice per character
+// ---------------------------------------------------------------------------
+// Default ElevenLabs premade voices per role. Override any of them with the secrets
+// ELEVENLABS_VOICE_MAN / _WOMAN / _BOY / _GIRL / _CHILD (e.g. to use a real child voice).
+const ROLE_VOICES = {
+  man: "pNInz6obpgDQGcFmaJgB",    // Adam
+  woman: "21m00Tcm4TlvDq8ikWAM",  // Rachel
+  boy: "TxGEqnHWrfWFTfGW9XjX",    // Josh
+  girl: "EXAVITQu4vr4xnSDxMzW",   // Bella
+  child: "MF3mGyEYCl7XYWbV9V6O"   // Elli (the browser raises the pitch a little for a child sound)
+};
+const ROLE_VOICE_ENV = { man: "ELEVENLABS_VOICE_MAN", woman: "ELEVENLABS_VOICE_WOMAN", boy: "ELEVENLABS_VOICE_BOY", girl: "ELEVENLABS_VOICE_GIRL", child: "ELEVENLABS_VOICE_CHILD" };
+const GEMINI_ROLE_VOICES = { man: "Charon", woman: "Kore", boy: "Puck", girl: "Leda", child: "Zephyr" };
+
+async function storyScript(request, env) {
+  try {
+    const b = await request.json();
+    const scenario = sanitizeSpoken(b.scenario);
+    if (!scenario) return json({ ok: false, error: "scenario_required" }, 400);
+    const languageNames = { en:"English", ar:"Arabic", tr:"Turkish", ur:"Urdu", hi:"Hindi", fa:"Persian", ps:"Pashto", ru:"Russian", es:"Spanish", fr:"French", de:"German", id:"Indonesian", uz:"Uzbek" };
+    const lang = languageNames[b.language] || "Persian";
+    const minLines = Math.max(4, Math.min(30, Number(b.minLines) || 6));
+    const maxLines = Math.max(minLines, Math.min(40, Number(b.maxLines) || 12));
+    const prompt = `You are a screenwriter for short animated social-media videos. Turn the user's scenario into a short animated dialogue between characters.
+
+RULES
+1. The scenario is the ONLY source of content. Keep every point it makes. Do NOT add new facts, features, prices, claims, products or links. You may write natural conversational wording and short reactions (for example "really?" or "thank you!"), but never new information.
+2. Characters: use the characters the scenario mentions. Allowed types: girl, boy, man, woman, child. If it mentions only one, you may add one natural helper. Maximum 4 characters. Each gets a short "id" (like girl1), a "type", and optional hex colors "outfit" and "hair".
+3. Every line is ONE character speaking: 3 to 16 words, natural spoken ${lang} (colloquial but polite), no emojis, no stage directions, no speaker-name prefix, no brackets.
+4. If the scenario names an app, website or brand, write it exactly as intended (fix capitalisation, e.g. VidPik) and put it in "appName"; otherwise "appName" is "". Mark the lines that introduce or explain it with "show":"app"; all other lines "show":"none".
+5. "emotion" per line is one of: neutral, happy, sad, surprised, thinking, worried, excited.
+6. Use 1 to 3 scenes. "setting" is one of: room, street, park, cafe, office, mall (default room). Within a scene, list the lines in speaking order.
+7. Total number of lines: between ${minLines} and ${maxLines}.
+8. "cta" is a very short call-to-action phrase ONLY if the scenario implies one (for example to use or download the app); otherwise "".
+Return ONLY valid JSON, no markdown, in exactly this shape:
+{"title":"","appName":"","cta":"","characters":[{"id":"girl1","type":"girl","outfit":"#e85d9a","hair":"#2b1b14"}],"scenes":[{"setting":"room","lines":[{"who":"girl1","text":"","emotion":"neutral","show":"none"}]}]}
+
+Scenario (${lang}):
+${scenario}`;
+    const jobs = textJobs(env, request, prompt, 3500).map(j => j.then(r => {
+      const parsed = tryParseJson(r.result);
+      if (!parsed || !Array.isArray(parsed.characters) || !Array.isArray(parsed.scenes) || !parsed.scenes.length) throw new Error(`${r.provider} returned no usable story`);
+      return { provider: r.provider, story: parsed };
+    }));
+    if (!jobs.length) return json({ ok: false, error: "no_ai_provider_configured" }, 503);
+    const winner = await Promise.any(jobs);
+    return json({ ok: true, provider: winner.provider, story: winner.story });
+  } catch (e) {
+    return json({ ok: false, error: "story_failed", detail: String(e?.errors?.[0]?.message || e?.message || e) }, 502);
   }
 }
