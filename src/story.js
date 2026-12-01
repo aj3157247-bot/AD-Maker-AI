@@ -8,6 +8,13 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
 const easeInOut = t => { t = clamp(t); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
 const easeBack = t => { t = clamp(t); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
+// Older Android / in-app browsers lack ctx.roundRect; without it every character draw threw and only the room showed.
+if (typeof CanvasRenderingContext2D !== "undefined" && !CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    r = Math.min(Array.isArray(r) ? r[0] || 0 : r || 0, Math.abs(w) / 2, Math.abs(h) / 2);
+    this.moveTo(x + r, y); this.arcTo(x + w, y, x + w, y + h, r); this.arcTo(x + w, y + h, x, y + h, r); this.arcTo(x, y + h, x, y, r); this.arcTo(x, y, x + w, y, r); this.closePath();
+  };
+}
 function rng(seed) { let a = seed | 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const isHex = v => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v.trim());
 function hex(h) { const s = h.replace("#", ""); return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)]; }
@@ -411,8 +418,7 @@ export function createStoryRenderer(cfg) {
         emotion: lastLine ? lastLine.emotion : "neutral", gestureSide: other && other.x < slot.x ? -1 : 1,
         pointUp: speaking && cur.show === "app" && amp > 0.1 && Math.sin(t * 2) > 0.8
       });
-      ctx.save(); ctx.beginPath(); ctx.rect(0, yy0 + 2, W, H); ctx.clip(); ctx.translate(0, 2 * yy0); ctx.scale(1, -1); ctx.globalAlpha = 0.15; drawCharacter(ctx, ch, mk(yy0)); ctx.restore();
-      heights[slot.id] = drawCharacter(ctx, ch, mk(yy0));
+      heights[slot.id] = draw3D(ctx, ch, mk(yy0), yy0, slot);
     });
 
     // emotion emoji above the speaker
@@ -464,6 +470,31 @@ export function createStoryRenderer(cfg) {
       drawScene(ctx, scenes[si - 1], ms);
       ctx.save(); ctx.globalAlpha = easeInOut((ms - sc.start) / 450); drawScene(ctx, sc, ms); ctx.restore();
     } else drawScene(ctx, sc, ms);
+  }
+  // ---- volumetric characters: draw to an offscreen layer, light it (key light left, cool fill right, rim), turn slightly, mirror on the floor
+  let ocv = null;
+  function draw3D(ctx, ch, st, yy0, slot) {
+    const cw = ctx.canvas.width, chh = ctx.canvas.height, kx = cw / W, ky = chh / H;
+    if (!ocv || ocv.width !== cw || ocv.height !== chh) { ocv = document.createElement("canvas"); ocv.width = cw; ocv.height = chh; }
+    const o = ocv.getContext("2d"); o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, cw, chh); o.setTransform(kx, 0, 0, ky, 0, 0);
+    const hgt = drawCharacter(o, ch, st);
+    const hw = 300 * st.cs, bx = Math.max(0, st.x - hw), bw = Math.min(W, st.x + hw) - bx, by = Math.max(0, yy0 - 560 * st.cs), bh = Math.min(H, yy0 + 40 * u) - by;
+    if (bw > 4 && bh > 4) {
+      o.globalCompositeOperation = "source-atop";
+      const gx = o.createLinearGradient(st.x - hw * 0.5, 0, st.x + hw * 0.5, 0);
+      gx.addColorStop(0, "rgba(255,244,214,.30)"); gx.addColorStop(0.5, "rgba(255,255,255,0)"); gx.addColorStop(1, "rgba(14,10,60,.45)");
+      o.fillStyle = gx; o.fillRect(bx, by, bw, bh);
+      const gy = o.createLinearGradient(0, by, 0, yy0); gy.addColorStop(0, "rgba(255,255,255,.06)"); gy.addColorStop(1, "rgba(10,8,40,.22)");
+      o.fillStyle = gy; o.fillRect(bx, by, bw, bh);
+      o.globalCompositeOperation = "source-over";
+      const turn = Math.sin(st.t * 0.5 + ch.ph) * 0.035, sxs = 1 - Math.abs(turn) * 1.2;
+      const src = [bx * kx, by * ky, bw * kx, bh * ky];
+      ctx.save(); ctx.translate(st.x, yy0); ctx.transform(sxs, turn, 0, 1, 0, 0); ctx.translate(-st.x, -yy0);
+      ctx.drawImage(ocv, ...src, bx, by, bw, bh); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(0, yy0 + 2, W, H); ctx.clip(); ctx.translate(0, 2 * yy0); ctx.scale(1, -1); ctx.globalAlpha = 0.14;
+      ctx.drawImage(ocv, ...src, bx, by, bw, bh); ctx.restore();
+    }
+    return hgt;
   }
   // ---- pseudo-3D: perspective floor, light pool, reflections
   function floor3d(ctx, t) {
