@@ -1032,7 +1032,7 @@ async function tts(request, env) {
           const parts = [];
           let failed = false;
           for (let i = 0; i < chunks.length; i++) {
-            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, chunks[i], language);
+            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, chunks[i], language, typeof role === 'string' ? role : '');
             if (!result.ok) {
               lastError = result;
               failed = true;
@@ -1213,10 +1213,10 @@ async function cloudflareTtsFallback(ai, text, language) {
   }
 }
 
-async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language) {
+async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language, role = '') {
   let last = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await elevenLabsTTS(apiKey, voice, model, text, language);
+    const result = await elevenLabsTTS(apiKey, voice, model, text, language, role);
     if (result.ok) return result;
     last = result;
     if (![408, 429, 500, 502, 503, 504].includes(result.status) || attempt === 1) break;
@@ -1261,13 +1261,20 @@ function splitTtsText(text, maxChars = 8500) {
   return chunks.filter(Boolean);
 }
 
-async function elevenLabsTTS(apiKey, voice, model, text, language) {
+const ROLE_VOICE_SETTINGS = {
+  man: { stability: 0.46, similarity_boost: 0.85, style: 0.34 },
+  woman: { stability: 0.4, similarity_boost: 0.84, style: 0.42 },
+  boy: { stability: 0.32, similarity_boost: 0.8, style: 0.5 },
+  girl: { stability: 0.3, similarity_boost: 0.8, style: 0.52 },
+  child: { stability: 0.26, similarity_boost: 0.78, style: 0.58 }
+};
+async function elevenLabsTTS(apiKey, voice, model, text, language, role = '') {
   try {
     const languageCode = { en:"en", ar:"ar", tr:"tr", ur:"ur", hi:"hi", fa:"fa", ps:"ps", ru:"ru", es:"es", fr:"fr", de:"de", id:"id", uz:"uz" }[language] || null;
     const body = {
       text,
       model_id: model,
-      voice_settings: { stability: 0.36, similarity_boost: 0.82, style: 0.42, use_speaker_boost: true }
+      voice_settings: { ...(ROLE_VOICE_SETTINGS[role] || { stability: 0.36, similarity_boost: 0.82, style: 0.42 }), use_speaker_boost: true }
     };
     // language_code is supported by v3; multilingual_v2 ignores it.
     if (languageCode && model !== 'eleven_multilingual_v2') body.language_code = languageCode;
