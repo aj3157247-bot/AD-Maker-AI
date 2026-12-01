@@ -2043,10 +2043,20 @@ async function mixStoryAudio(story, results) {
     const tl = buildTimeline(story, bufs.map((b, i) => b.duration / rates[i] * 1000));
     const sr = 44100;
     const off = new OfflineAudioContext(1, Math.ceil((tl.total / 1000 + 0.3) * sr), sr);
+    // studio chain: HP + warmth + presence EQ -> compressor, plus a short room reverb send
+    const comp = off.createDynamicsCompressor(); comp.threshold.value = -18; comp.knee.value = 18; comp.ratio.value = 3.5; comp.attack.value = 0.004; comp.release.value = 0.2;
+    const master = off.createGain(); master.gain.value = 1.08; comp.connect(master).connect(off.destination);
+    const ir = off.createBuffer(1, Math.floor(sr * 1.1), sr), irD = ir.getChannelData(0);
+    for (let k = 0; k < irD.length; k++) irD[k] = (Math.random() * 2 - 1) * Math.pow(1 - k / irD.length, 3.2);
+    const conv = off.createConvolver(); conv.buffer = ir; const wet = off.createGain(); wet.gain.value = 0.11; conv.connect(wet).connect(comp);
     bufs.forEach((b, i) => {
+      const t0 = tl.lines[i].start / 1000, dur = b.duration / rates[i];
       const src = off.createBufferSource(); src.buffer = b; src.playbackRate.value = rates[i];
-      const g = off.createGain(); g.gain.value = 0.95;
-      src.connect(g).connect(off.destination); src.start(tl.lines[i].start / 1000);
+      const hp = off.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 85;
+      const warm = off.createBiquadFilter(); warm.type = "lowshelf"; warm.frequency.value = 180; warm.gain.value = 1.5;
+      const pres = off.createBiquadFilter(); pres.type = "peaking"; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = 2.5;
+      const g = off.createGain(); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.95, t0 + 0.025); g.gain.setValueAtTime(0.95, Math.max(t0 + 0.03, t0 + dur - 0.06)); g.gain.linearRampToValueAtTime(0, t0 + dur);
+      src.connect(hp).connect(warm).connect(pres).connect(g); g.connect(comp); g.connect(conv); src.start(t0);
     });
     const mixed = await off.startRendering();
     return { voiceBlob: audioBufferToWav(mixed), tl, envs: bufs.map((b, i) => computeEnvelope(b, rates[i])) };

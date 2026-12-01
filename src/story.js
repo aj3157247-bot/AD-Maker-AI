@@ -111,7 +111,7 @@ export function buildTimeline(story, durationsMs) {
   story.scenes.forEach((sc, si) => {
     const start = cur;
     cur += si === 0 ? 1100 : 600;
-    sc.lines.forEach(l => { const d = durationsMs[li++] || 1500; lines.push({ ...l, scene: si, start: cur, end: cur + d }); cur += d + 380; });
+    sc.lines.forEach(l => { const d = durationsMs[li++] || 1500; lines.push({ ...l, scene: si, start: cur, end: cur + d }); cur += d + 460; });
     cur += 250;
     scenes.push({ start, end: cur, setting: sc.setting, chars: sc.chars });
   });
@@ -446,7 +446,7 @@ export function createStoryRenderer(cfg) {
 
   function sceneIndexAt(ms) { for (let i = scenes.length - 1; i >= 0; i--) if (ms >= scenes[i].start) return i; return 0; }
 
-  function draw(ctx, ms) {
+  function drawBase(ctx, ms) {
     if (ms >= tl.endCard.start - 450) {
       if (ms < tl.endCard.start) { drawScene(ctx, scenes[scenes.length - 1], ms); }
       else { drawEnd(ctx, ms); return; }
@@ -459,5 +459,40 @@ export function createStoryRenderer(cfg) {
       ctx.save(); ctx.globalAlpha = easeInOut((ms - sc.start) / 450); drawScene(ctx, sc, ms); ctx.restore();
     } else drawScene(ctx, sc, ms);
   }
+  // ---- cinematic layer: light rays, dust, grade, vignette, scene title, speaker name tag
+  const SET_LABEL = { room: "خانه", street: "خیابان", park: "پارک", cafe: "کافه", office: "دفتر", mall: "مرکز خرید" };
+  const dust = Array.from({ length: 38 }, (_, i) => { const r = rng(i * 97 + 3); return { x: r(), y: r(), s: 2 + r() * 5, v: 0.015 + r() * 0.03, p: r() * TAU }; });
+  function pill(ctx, cx, cy, text, fs, a, c1 = brand, c2 = "#df58ff") {
+    setFont(ctx, fs, 800); ctx.direction = rtl ? "rtl" : "ltr";
+    const w = ctx.measureText(text).width + fs * 1.6, h = fs * 2;
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(cx, cy + (1 - a) * fs);
+    const g = ctx.createLinearGradient(-w / 2, 0, w / 2, 0); g.addColorStop(0, c1); g.addColorStop(1, c2);
+    ctx.shadowColor = "rgba(0,0,0,.4)"; ctx.shadowBlur = fs * 0.8; rrect(ctx, -w / 2, -h / 2, w, h, h / 2); ctx.fillStyle = g; ctx.fill();
+    ctx.shadowBlur = 0; ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, 0, fs * 0.06); ctx.restore();
+  }
+  function overlay(ctx, ms) {
+    const t = ms / 1000, end = ms >= tl.endCard.start;
+    ctx.save();
+    if (!end) {
+      ctx.globalCompositeOperation = "screen";
+      const g = ctx.createLinearGradient(0, 0, W * 0.7, H * 0.6); g.addColorStop(0, "rgba(255,236,190,.20)"); g.addColorStop(1, "rgba(255,236,190,0)"); ctx.fillStyle = g;
+      for (let i = 0; i < 3; i++) { const sh = Math.sin(t * 0.5 + i * 2) * 0.04; ctx.beginPath(); ctx.moveTo(W * (0.05 + i * 0.16 + sh), 0); ctx.lineTo(W * (0.2 + i * 0.16 + sh), 0); ctx.lineTo(W * (0.62 + i * 0.16 + sh), H * 0.8); ctx.lineTo(W * (0.38 + i * 0.16 + sh), H * 0.8); ctx.closePath(); ctx.fill(); }
+      ctx.fillStyle = "rgba(255,244,214,.9)";
+      dust.forEach(d => { const x = ((d.x + Math.sin(t * 0.4 + d.p) * 0.03) % 1 + 1) % 1 * W, y = (((d.y - t * d.v) % 1) + 1) % 1 * H; ctx.globalAlpha = 0.15 + 0.3 * Math.pow(Math.sin(t * 1.5 + d.p), 2); ctx.beginPath(); ctx.arc(x, y, d.s * u, 0, TAU); ctx.fill(); });
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      const cg = ctx.createLinearGradient(0, 0, 0, H); cg.addColorStop(0, "rgba(255,170,90,.10)"); cg.addColorStop(1, "rgba(60,70,160,.16)"); ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H);
+    }
+    const v = ctx.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.75);
+    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, end ? "rgba(0,0,0,.35)" : "rgba(0,0,0,.5)"); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+    if (!end) {
+      const sc = scenes[sceneIndexAt(ms)], st = ms - sc.start;
+      if (st < 1600) pill(ctx, W / 2, H * 0.1, `${scenes.length > 1 ? "صحنه " + (sc.si + 1) + " · " : ""}${SET_LABEL[sc.setting] || ""}`, 40 * u, clamp(st / 350) * clamp((1600 - st) / 400));
+      const cur = sc.lines.find(l => ms >= l.start && ms < l.end), ch = cur && chars.get(cur.who), slot = cur && sc.slots.find(s => s.id === cur.who);
+      if (ch && slot) pill(ctx, clamp(slot.x, W * 0.18, W * 0.82), groundY + 78 * u, ch.name, 34 * u, clamp((ms - cur.start) / 250) * clamp((cur.end - ms) / 250 + 0.4), "#ffffff22", "#ffffff44");
+    }
+    ctx.restore();
+  }
+  function draw(ctx, ms) { drawBase(ctx, ms); overlay(ctx, ms); }
   return { draw, scenes };
 }
