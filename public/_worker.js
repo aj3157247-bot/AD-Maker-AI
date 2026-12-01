@@ -1267,7 +1267,7 @@ async function elevenLabsTTS(apiKey, voice, model, text, language) {
     const body = {
       text,
       model_id: model,
-      voice_settings: { stability: 0.42, similarity_boost: 0.78, style: 0.25, use_speaker_boost: true }
+      voice_settings: { stability: 0.36, similarity_boost: 0.82, style: 0.42, use_speaker_boost: true }
     };
     // language_code is supported by v3; multilingual_v2 ignores it.
     if (languageCode && model !== 'eleven_multilingual_v2') body.language_code = languageCode;
