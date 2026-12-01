@@ -8,7 +8,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
 const easeInOut = t => { t = clamp(t); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
 const easeBack = t => { t = clamp(t); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
-import { makeCamera, drawFloor3D, drawChar3D } from "./story3d.js";
+import { makeCamera, drawFloor3D, drawSet3D, drawChar3D } from "./story3d.js";
 // Older Android / in-app browsers lack ctx.roundRect; without it every character draw threw and only the room showed.
 if (typeof CanvasRenderingContext2D !== "undefined" && !CanvasRenderingContext2D.prototype.roundRect) {
   CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
@@ -394,9 +394,8 @@ export function createStoryRenderer(cfg) {
     const z = 1 + 0.05 * ramp, ox = lerp(W / 2, spkSlot ? spkSlot.x : W / 2, 0.6 * ramp);
     const yaw = Math.sin(t * 0.4) * 0.03 + 0.012 * ramp * (spkSlot && spkSlot.x < W / 2 ? -1 : 1), dz = 1 + 0.025 * Math.sin(t * 0.25);
     ctx.translate(ox, H * 0.62); ctx.scale(z * dz, z * dz); ctx.transform(1, 0, yaw, 1, -yaw * H * 0.1, 0); ctx.translate(-ox, -H * 0.62);
-    drawBackground(ctx, sc.setting, t, W, H);
     const cam = makeCamera(W, H, groundY, yaw * 5 + Math.sin(t * 0.3) * 0.05, 0.1 + 0.02 * Math.sin(t * 0.2), 560 * (1 - 0.07 * ramp));
-    try { drawFloor3D(ctx, cam, t); } catch (e) { floor3d(ctx, t); }
+    try { drawSet3D(ctx, cam, sc.setting, t, W, H); } catch (e) { drawBackground(ctx, sc.setting, t, W, H); floor3d(ctx, t); }
 
     // app showcase
     const win = sc.wins.find(w => ms >= w.start && ms <= w.end);
