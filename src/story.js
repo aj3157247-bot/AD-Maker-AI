@@ -384,8 +384,10 @@ export function createStoryRenderer(cfg) {
     // gentle push toward the speaker
     const ramp = cur ? easeInOut(Math.min((ms - cur.start) / 500, (cur.end - ms) / 300 + 0.001, 1)) : 0;
     const z = 1 + 0.05 * ramp, ox = lerp(W / 2, spkSlot ? spkSlot.x : W / 2, 0.6 * ramp);
-    ctx.translate(ox, H * 0.62); ctx.scale(z, z); ctx.translate(-ox, -H * 0.62);
+    const yaw = Math.sin(t * 0.4) * 0.03 + 0.012 * ramp * (spkSlot && spkSlot.x < W / 2 ? -1 : 1), dz = 1 + 0.025 * Math.sin(t * 0.25);
+    ctx.translate(ox, H * 0.62); ctx.scale(z * dz, z * dz); ctx.transform(1, 0, yaw, 1, -yaw * H * 0.1, 0); ctx.translate(-ox, -H * 0.62);
     drawBackground(ctx, sc.setting, t, W, H);
+    floor3d(ctx, t);
 
     // app showcase
     const win = sc.wins.find(w => ms >= w.start && ms <= w.end);
@@ -402,11 +404,15 @@ export function createStoryRenderer(cfg) {
       const lastLine = [...sc.lines].reverse().find(l => l.who === slot.id && l.start <= ms);
       const other = spkSlot && !speaking ? spkSlot : sc.slots.find(s => s.id !== slot.id);
       const look = other ? Math.sign(other.x - slot.x) * (rtl ? 1 : 1) : 0;
-      heights[slot.id] = drawCharacter(ctx, ch, {
-        x, y: groundY, cs: cs * slot.scale, t, walk: e < 1, speaking, amp, hijab, look,
+      const di = sc.slots.indexOf(slot), dep = sc.slots.length > 1 ? di / (sc.slots.length - 1) : 0.5, yy0 = groundY + (dep - 0.5) * 34 * u, dsc = 0.95 + dep * 0.1, px = -yaw * W * 0.35;
+      if (speaking) spot(ctx, x + px, yy0, cs * slot.scale * dsc, t);
+      const mk = (yy) => ({
+        x: x + px, y: yy, cs: cs * slot.scale * dsc, t, walk: e < 1, speaking, amp, hijab, look,
         emotion: lastLine ? lastLine.emotion : "neutral", gestureSide: other && other.x < slot.x ? -1 : 1,
         pointUp: speaking && cur.show === "app" && amp > 0.1 && Math.sin(t * 2) > 0.8
       });
+      ctx.save(); ctx.beginPath(); ctx.rect(0, yy0 + 2, W, H); ctx.clip(); ctx.translate(0, 2 * yy0); ctx.scale(1, -1); ctx.globalAlpha = 0.15; drawCharacter(ctx, ch, mk(yy0)); ctx.restore();
+      heights[slot.id] = drawCharacter(ctx, ch, mk(yy0));
     });
 
     // emotion emoji above the speaker
@@ -458,6 +464,21 @@ export function createStoryRenderer(cfg) {
       drawScene(ctx, scenes[si - 1], ms);
       ctx.save(); ctx.globalAlpha = easeInOut((ms - sc.start) / 450); drawScene(ctx, sc, ms); ctx.restore();
     } else drawScene(ctx, sc, ms);
+  }
+  // ---- pseudo-3D: perspective floor, light pool, reflections
+  function floor3d(ctx, t) {
+    const hy = groundY - 26 * u, ey = H * 1.25;
+    const g = ctx.createLinearGradient(0, hy, 0, H); g.addColorStop(0, "rgba(18,20,44,0)"); g.addColorStop(0.15, "rgba(22,24,52,.5)"); g.addColorStop(1, "rgba(8,9,22,.88)");
+    ctx.fillStyle = g; ctx.fillRect(-W * 0.3, hy, W * 1.6, ey - hy);
+    ctx.lineWidth = 2 * u; ctx.strokeStyle = "rgba(160,140,255,.15)";
+    for (let i = -16; i <= 16; i++) { ctx.beginPath(); ctx.moveTo(W / 2 + i * W * 0.03, hy); ctx.lineTo(W / 2 + i * W * 0.17, ey); ctx.stroke(); }
+    for (let k = 0; k < 10; k++) { const p = (k + ((t * 0.3) % 1)) / 10, y = hy + Math.pow(p, 2.2) * (ey - hy); ctx.globalAlpha = 0.06 + p * 0.22; ctx.beginPath(); ctx.moveTo(-W * 0.3, y); ctx.lineTo(W * 1.3, y); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  function spot(ctx, x, y, k, t) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.26); ctx.globalCompositeOperation = "screen";
+    const r = 260 * k * (1 + 0.04 * Math.sin(t * 3)), g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, "rgba(190,170,255,.42)"); g.addColorStop(1, "rgba(190,170,255,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); ctx.restore();
   }
   // ---- cinematic layer: light rays, dust, grade, vignette, scene title, speaker name tag
   const SET_LABEL = { room: "خانه", street: "خیابان", park: "پارک", cafe: "کافه", office: "دفتر", mall: "مرکز خرید" };

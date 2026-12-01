@@ -1988,9 +1988,11 @@ const ROLE_LABEL = { man: "مرد", woman: "زن", boy: "پسر", girl: "دخت�
 // Different voices come from the server (one per role). If the provider could not give
 // distinct voices, a small pitch change keeps the characters apart; a child is always a bit higher.
 function roleRate(role, provider) {
-  if (/eleven/i.test(provider || "")) return ({ child: 1.18, boy: 1.05 })[role] || 1;
-  return ({ man: 0.92, woman: 1.0, girl: 1.1, boy: 1.06, child: 1.25 })[role] || 1;
+  if (/eleven/i.test(provider || "")) return ({ man: 0.96, woman: 1.0, boy: 1.06, girl: 1.05, child: 1.2 })[role] || 1;
+  return ({ man: 0.9, woman: 1.0, girl: 1.1, boy: 1.07, child: 1.26 })[role] || 1;
 }
+// per-role tone shaping: [low-cut Hz, warmth dB @180Hz, presence dB @3.2kHz, air dB @8kHz, reverb send]
+const ROLE_EQ = { man: [70, 4, 1.5, -1, 0.09], woman: [100, 1.5, 3, 2.5, 0.11], boy: [110, 0, 3.5, 1.5, 0.1], girl: [120, -0.5, 3, 3.5, 0.12], child: [150, -2, 3.5, 4.5, 0.13] };
 
 async function fetchLineAudio(text, role) {
   const j = await api("/api/tts", { text, language: state.language, role }, 90000);
@@ -2052,11 +2054,14 @@ async function mixStoryAudio(story, results) {
     bufs.forEach((b, i) => {
       const t0 = tl.lines[i].start / 1000, dur = b.duration / rates[i];
       const src = off.createBufferSource(); src.buffer = b; src.playbackRate.value = rates[i];
-      const hp = off.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 85;
-      const warm = off.createBiquadFilter(); warm.type = "lowshelf"; warm.frequency.value = 180; warm.gain.value = 1.5;
-      const pres = off.createBiquadFilter(); pres.type = "peaking"; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = 2.5;
+      const eq = ROLE_EQ[results[i].role] || ROLE_EQ.man;
+      const hp = off.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = eq[0];
+      const warm = off.createBiquadFilter(); warm.type = "lowshelf"; warm.frequency.value = 180; warm.gain.value = eq[1];
+      const pres = off.createBiquadFilter(); pres.type = "peaking"; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = eq[2];
+      const air = off.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 8000; air.gain.value = eq[3];
       const g = off.createGain(); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.95, t0 + 0.025); g.gain.setValueAtTime(0.95, Math.max(t0 + 0.03, t0 + dur - 0.06)); g.gain.linearRampToValueAtTime(0, t0 + dur);
-      src.connect(hp).connect(warm).connect(pres).connect(g); g.connect(comp); g.connect(conv); src.start(t0);
+      const send = off.createGain(); send.gain.value = eq[4] / 0.11;
+      src.connect(hp).connect(warm).connect(pres).connect(air).connect(g); g.connect(comp); g.connect(send).connect(conv); src.start(t0);
     });
     const mixed = await off.startRendering();
     return { voiceBlob: audioBufferToWav(mixed), tl, envs: bufs.map((b, i) => computeEnvelope(b, rates[i])) };
