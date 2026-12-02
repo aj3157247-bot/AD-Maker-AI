@@ -38,7 +38,10 @@ const state = {
   hijab: true,
   story: null,
   storyTl: null,
-  storyEnvs: null
+  storyEnvs: null,
+  storyMood: "auto",
+  storyCamera: "auto",
+  story3d: true
 };
 
 const $ = (s) => document.querySelector(s);
@@ -170,7 +173,32 @@ function renderShell() {
             <div class="field">
               <div class="field-title"><label for="storyDesc">سناریوی انیمیشن <span class="req">*</span></label></div>
               <textarea id="storyDesc" rows="6" placeholder="مثلاً: یک دختر دنبال فیلم‌ها با دوبله فارسی است اما پیدا نمی‌کند. یک پسر به او می‌گوید اپلیکیشن و وب‌سایت VidPik را استفاده کند و راحت فیلم، سریال و انیمیشن‌ها را با دوبله فارسی دانلود کند."></textarea>
-              <div class="hint">شخصیت‌ها را بنویس (دختر، پسر، مرد، زن، کودک) و ماجرا را توضیح بده. AI سناریو را تحلیل می‌کند، گفتگو می‌نویسد و هر شخصیت با صدای خودش حرف می‌زند.</div>
+              <div class="hint">شخصیت‌ها (دختر، پسر، مرد، زن، کودک)، مکان (پارک، کافه، خیابان…) و حال‌وهوا (غروب، شب…) را بنویس. AI کارگردانی می‌کند: گفتگو، احساس، حرکات، نور و دوربین ۳بعدی؛ و هر شخصیت با صدای خودش حرف می‌زند.</div>
+            </div>
+            <div class="story3d-opts">
+              <div class="opt-title">🎬 تنظیمات سینمایی ۳بعدی <small>Three.js</small></div>
+              <div class="opt-row">
+                <label>نور و حال‌وهوا
+                  <select id="storyMood">
+                    <option value="auto">🤖 خودکار (AI انتخاب می‌کند)</option>
+                    <option value="day">☀️ روز روشن</option>
+                    <option value="sunset">🌇 غروب</option>
+                    <option value="night">🌙 شب</option>
+                    <option value="neon">💜 نئون</option>
+                    <option value="warm">🕯️ گرم و صمیمی</option>
+                  </select>
+                </label>
+                <label>دوربین
+                  <select id="storyCamera">
+                    <option value="auto">🎥 کارگردان خودکار</option>
+                    <option value="orbit">🔄 چرخشی</option>
+                    <option value="dolly">➡️ حرکت آرام به جلو</option>
+                    <option value="handheld">🤳 روی دست</option>
+                    <option value="static">📌 ثابت</option>
+                  </select>
+                </label>
+              </div>
+              <label class="anim-toggle"><input type="checkbox" id="story3dToggle" checked><span>موتور واقعی ۳بعدی (WebGL) — اگر خاموش شود، نسخهٔ ساده استفاده می‌شود</span></label>
             </div>
             <label class="anim-toggle"><input type="checkbox" id="hijabToggle" checked><span>روسری برای شخصیت‌های زن و دختر</span></label>
             <div class="voice-legend"><span>🧔 مرد</span><span>👩 زن</span><span>👦 پسر</span><span>👧 دختر</span><span>🧒 کودک</span></div>
@@ -1424,6 +1452,9 @@ function bindStudioOptions() {
   });
   $$(".seg-opt[data-quality]").forEach(b => { b.onclick = e => { e.preventDefault(); state.quality = b.dataset.quality; apply(); }; });
   const hj = $("#hijabToggle"); if (hj) hj.onchange = () => { state.hijab = hj.checked; };
+  const sm = $("#storyMood"); if (sm) sm.onchange = () => { state.storyMood = sm.value; };
+  const sc3 = $("#storyCamera"); if (sc3) sc3.onchange = () => { state.storyCamera = sc3.value; };
+  const s3 = $("#story3dToggle"); if (s3) s3.onchange = () => { state.story3d = s3.checked; };
   apply();
 }
 
@@ -1993,9 +2024,14 @@ function roleRate(role, provider) {
 }
 // per-role tone shaping: [low-cut Hz, warmth dB @180Hz, presence dB @3.2kHz, air dB @8kHz, reverb send]
 const ROLE_EQ = { man: [70, 4, 1.5, -1, 0.09], woman: [100, 1.5, 3, 2.5, 0.11], boy: [110, 0, 3.5, 1.5, 0.1], girl: [120, -0.5, 3, 3.5, 0.12], child: [150, -2, 3.5, 4.5, 0.13] };
+// emotion shapes how fast / loud a line is spoken (the server also changes the voice style per emotion)
+const EMO_RATE = { happy: 1.03, excited: 1.06, sad: 0.93, worried: 0.98, surprised: 1.04, thinking: 0.96, neutral: 1 };
+const EMO_GAIN = { happy: 1.04, excited: 1.12, sad: 0.82, worried: 0.9, surprised: 1.08, thinking: 0.88, neutral: 1 };
+// room acoustics + background ambience per setting: [reverb seconds, reverb level, ambience lowpass Hz, ambience level]
+const ROOM_FX = { room: [0.9, 0.1, 420, 0.006], street: [0.45, 0.05, 1000, 0.022], park: [0.3, 0.035, 3800, 0.012], cafe: [1.2, 0.13, 1800, 0.02], office: [0.8, 0.09, 650, 0.012], mall: [2.0, 0.17, 1500, 0.022] };
 
-async function fetchLineAudio(text, role) {
-  const j = await api("/api/tts", { text, language: state.language, role }, 90000);
+async function fetchLineAudio(text, role, extra = {}) {
+  const j = await api("/api/tts", { text, language: state.language, role, emotion: extra.emotion || "neutral", slot: extra.slot || 0, name: extra.name || "", trait: extra.trait || "" }, 90000);
   let blob = null;
   if (j.audio) blob = base64ToBlob(j.audio, j.mime || "audio/mpeg");
   else if (j.audioParts?.length) blob = await mergeAudioParts(j.audioParts, j.mime || "audio/mpeg");
@@ -2005,18 +2041,20 @@ async function fetchLineAudio(text, role) {
 
 async function synthesizeStoryVoices(story) {
   const lines = story.scenes.flatMap(sc => sc.lines);
-  const roleOf = id => story.characters.find(c => c.id === id)?.type || "man";
+  const charOf = id => story.characters.find(c => c.id === id) || story.characters[0];
+  // two characters of the same type (e.g. two women) get different voices: slot = their index among that type
+  const slotOf = c => story.characters.filter(x => x.type === c.type).indexOf(c);
   const out = new Array(lines.length);
   let next = 0, done = 0, fatal = null;
   const worker = async () => {
     while (next < lines.length && !fatal) {
-      const i = next++, l = lines[i];
+      const i = next++, l = lines[i], c = charOf(l.who);
       let res = null, err = null;
       for (let a = 0; a < 2 && !res; a++) {
-        try { res = await fetchLineAudio(l.text, roleOf(l.who)); } catch (e) { err = e; await wait(900); }
+        try { res = await fetchLineAudio(l.text, c.type, { emotion: l.emotion, slot: slotOf(c), name: c.name, trait: c.trait }); } catch (e) { err = e; await wait(900); }
       }
       if (!res) { fatal = err || new Error("ساخت صدا ناموفق بود."); return; }
-      out[i] = { ...res, role: roleOf(l.who) };
+      out[i] = { ...res, role: c.type, charId: c.id, emotion: l.emotion, slot: slotOf(c) };
       done++;
       setProgress(40 + (done / lines.length) * 22, "گویندگی شخصیت‌ها", `${done} از ${lines.length} دیالوگ با صدای شخصیت خودش ساخته شد`);
     }
@@ -2025,43 +2063,62 @@ async function synthesizeStoryVoices(story) {
   if (fatal) throw fatal;
   const used = new Set(out.map(r => r.voice).filter(Boolean));
   if (out.some(r => !/eleven/i.test(r.provider))) log("ElevenLabs در دسترس نبود (احتمالاً اعتبار تمام شده)؛ از صدای جایگزین استفاده شد. جنسیت و کیفیت صدا ممکن است کامل نباشد؛ برای بهترین نتیجه اعتبار ElevenLabs را شارژ کن.", "info");
-  const byRole = {};
-  out.forEach(r => { byRole[r.role] = r.voice || r.provider; });
-  log("صدای هر نقش: " + Object.entries(byRole).map(([role, v]) => `${ROLE_LABEL[role] || role} ← ${v}`).join(" · "));
+  const byChar = {};
+  out.forEach(r => { byChar[r.charId] = r.voice || r.provider; });
+  log("صدای هر شخصیت: " + Object.entries(byChar).map(([id, v]) => `${charOf(id)?.name || id} (${ROLE_LABEL[charOf(id)?.type] || ""}) ← ${v}`).join(" · "));
   const FEMALE = ["girl", "woman", "child"], MALE = ["man", "boy"];
-  const fv = new Set(FEMALE.map(r => byRole[r]).filter(Boolean)), mv = new Set(MALE.map(r => byRole[r]).filter(Boolean));
+  const roleVoice = {}; out.forEach(r => { roleVoice[r.role] = r.voice || r.provider; });
+  const fv = new Set(FEMALE.map(r => roleVoice[r]).filter(Boolean)), mv = new Set(MALE.map(r => roleVoice[r]).filter(Boolean));
   if ([...fv].some(v => mv.has(v))) log("⚠️ برای یکی از نقش‌ها صدای هم‌جنس پیدا نشد و صدای نقش دیگر استفاده شد. Voice IDهای ELEVENLABS_VOICE_* را بررسی کن.", "error");
   log(`صدای ${out.length} دیالوگ ساخته شد (${used.size || 1} صدای مختلف · ${out[0]?.provider || "TTS"}).`, "success");
   return out;
 }
 
+// Studio mix: per-character EQ + de-esser + stereo position, per-emotion pace/level,
+// a room reverb and a quiet ambience bed for every setting, then compressor + limiter.
 async function mixStoryAudio(story, results) {
   const AC = window.AudioContext || window.webkitAudioContext;
   const ctx = new AC();
   try {
     const bufs = [];
     for (const r of results) bufs.push(await ctx.decodeAudioData(await r.blob.arrayBuffer()));
-    const rates = results.map(r => roleRate(r.role, r.provider));
+    // small pitch/pace offset so two characters of one type never sound identical
+    const OFFS = [0, 0.045, -0.04, 0.08];
+    const rates = results.map(r => roleRate(r.role, r.provider) * (EMO_RATE[r.emotion] || 1) * (1 + (OFFS[r.slot % OFFS.length] || 0)));
     const tl = buildTimeline(story, bufs.map((b, i) => b.duration / rates[i] * 1000));
-    const sr = 44100;
-    const off = new OfflineAudioContext(1, Math.ceil((tl.total / 1000 + 0.3) * sr), sr);
-    // studio chain: HP + warmth + presence EQ -> compressor, plus a short room reverb send
-    const comp = off.createDynamicsCompressor(); comp.threshold.value = -18; comp.knee.value = 18; comp.ratio.value = 3.5; comp.attack.value = 0.004; comp.release.value = 0.2;
-    const master = off.createGain(); master.gain.value = 1.08; comp.connect(master).connect(off.destination);
-    const ir = off.createBuffer(1, Math.floor(sr * 1.1), sr), irD = ir.getChannelData(0);
-    for (let k = 0; k < irD.length; k++) irD[k] = (Math.random() * 2 - 1) * Math.pow(1 - k / irD.length, 3.2);
-    const conv = off.createConvolver(); conv.buffer = ir; const wet = off.createGain(); wet.gain.value = 0.11; conv.connect(wet).connect(comp);
+    const sr = 44100, totalSec = tl.total / 1000 + 0.3;
+    const off = new OfflineAudioContext(2, Math.ceil(totalSec * sr), sr);
+    const comp = off.createDynamicsCompressor(); comp.threshold.value = -19; comp.knee.value = 16; comp.ratio.value = 3.6; comp.attack.value = 0.004; comp.release.value = 0.2;
+    const limiter = off.createDynamicsCompressor(); limiter.threshold.value = -3; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.001; limiter.release.value = 0.08;
+    const master = off.createGain(); master.gain.value = 1.08; comp.connect(limiter).connect(master).connect(off.destination);
+    // one reverb + ambience bed per scene
+    const sceneFx = tl.scenes.map(sc => {
+      const fx = ROOM_FX[sc.setting] || ROOM_FX.room, len = Math.max(0.2, fx[0]);
+      const ir = off.createBuffer(2, Math.floor(sr * len), sr);
+      for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); let lp = 0; for (let k = 0; k < d.length; k++) { lp = lp * 0.55 + (Math.random() * 2 - 1) * 0.45; d[k] = lp * Math.pow(1 - k / d.length, 3.0 + 1 / len); } }
+      const conv = off.createConvolver(); conv.buffer = ir; const wet = off.createGain(); wet.gain.value = fx[1]; conv.connect(wet).connect(comp);
+      // ambience: filtered noise, softly faded in and out with the scene
+      const nb = off.createBuffer(2, sr * 2, sr); for (let c = 0; c < 2; c++) { const d = nb.getChannelData(c); let b0 = 0, b1 = 0, b2 = 0; for (let k = 0; k < d.length; k++) { const w = Math.random() * 2 - 1; b0 = 0.99765 * b0 + w * 0.099046; b1 = 0.963 * b1 + w * 0.2965164; b2 = 0.57 * b2 + w * 1.0526913; d[k] = (b0 + b1 + b2 + w * 0.1848) * 0.12; } }
+      const ns = off.createBufferSource(); ns.buffer = nb; ns.loop = true; const lpf = off.createBiquadFilter(); lpf.type = "lowpass"; lpf.frequency.value = fx[2]; const ag = off.createGain();
+      const t0 = sc.start / 1000, t1 = Math.min(totalSec, sc.end / 1000 + 0.4); ag.gain.setValueAtTime(0, t0); ag.gain.linearRampToValueAtTime(fx[3], t0 + 0.5); ag.gain.setValueAtTime(fx[3], Math.max(t0 + 0.5, t1 - 0.5)); ag.gain.linearRampToValueAtTime(0, t1);
+      ns.connect(lpf).connect(ag).connect(comp); ns.start(t0); ns.stop(t1 + 0.05);
+      return { conv, fx };
+    });
     bufs.forEach((b, i) => {
-      const t0 = tl.lines[i].start / 1000, dur = b.duration / rates[i];
+      const line = tl.lines[i], t0 = line.start / 1000, dur = b.duration / rates[i], r = results[i];
+      const fxs = sceneFx[line.scene] || sceneFx[0], sc = tl.scenes[line.scene], ci = Math.max(0, sc.chars.indexOf(line.who)), n = Math.max(1, sc.chars.length);
       const src = off.createBufferSource(); src.buffer = b; src.playbackRate.value = rates[i];
-      const eq = ROLE_EQ[results[i].role] || ROLE_EQ.man;
+      const eq = ROLE_EQ[r.role] || ROLE_EQ.man;
       const hp = off.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = eq[0];
       const warm = off.createBiquadFilter(); warm.type = "lowshelf"; warm.frequency.value = 180; warm.gain.value = eq[1];
       const pres = off.createBiquadFilter(); pres.type = "peaking"; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = eq[2];
+      const deess = off.createBiquadFilter(); deess.type = "peaking"; deess.frequency.value = 6800; deess.Q.value = 3; deess.gain.value = -3;
       const air = off.createBiquadFilter(); air.type = "highshelf"; air.frequency.value = 8000; air.gain.value = eq[3];
-      const g = off.createGain(); g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.95, t0 + 0.025); g.gain.setValueAtTime(0.95, Math.max(t0 + 0.03, t0 + dur - 0.06)); g.gain.linearRampToValueAtTime(0, t0 + dur);
+      const pan = off.createStereoPanner(); pan.pan.value = n === 1 ? 0 : Math.max(-0.5, Math.min(0.5, (ci - (n - 1) / 2) / n * 1.1));
+      const peak = 0.95 * (EMO_GAIN[r.emotion] || 1), g = off.createGain();
+      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(peak, t0 + 0.025); g.gain.setValueAtTime(peak, Math.max(t0 + 0.03, t0 + dur - 0.06)); g.gain.linearRampToValueAtTime(0, t0 + dur);
       const send = off.createGain(); send.gain.value = eq[4] / 0.11;
-      src.connect(hp).connect(warm).connect(pres).connect(air).connect(g); g.connect(comp); g.connect(send).connect(conv); src.start(t0);
+      src.connect(hp).connect(warm).connect(pres).connect(deess).connect(air).connect(g).connect(pan); pan.connect(comp); pan.connect(send).connect(fxs.conv); src.start(t0);
     });
     const mixed = await off.startRendering();
     return { voiceBlob: audioBufferToWav(mixed), tl, envs: bufs.map((b, i) => computeEnvelope(b, rates[i])) };
@@ -2082,7 +2139,7 @@ async function runStoryPipeline() {
     setStage(1);
     let story = null;
     try {
-      const res = await api("/api/story-script", { scenario: desc, language: state.language }, 70000);
+      const res = await api("/api/story-script", { scenario: desc, language: state.language, mood: state.storyMood, camera: state.storyCamera, hijab: state.hijab }, 70000);
       story = normalizeStory(res?.story);
       if (story) log(`گفتگو آماده شد (${res?.provider || "AI"}): ${story.characters.length} شخصیت، ${story.scenes.reduce((n, s2) => n + s2.lines.length, 0)} دیالوگ.`, "success");
       else log("خروجی AI برای ساخت گفتگو کامل نبود.", "info");
@@ -2253,7 +2310,7 @@ async function renderVideo(voiceBlob) {
   const animBgImages = animMode ? media.filter(m => m.type === "image").map(m => m.el) : [];
   if (animMode) media.length = 0;
 
-  let audioCtx = null, dest = null, voiceSource = null, musicSource = null;
+  let audioCtx = null, dest = null, voiceSource = null, musicSource = null, storyRef = null;
   let wakeLock = null, onVis = null;
   try {
     const music = $("#music").files[0];
@@ -2346,7 +2403,8 @@ async function renderVideo(voiceBlob) {
     let storyR = null, captions;
     if (storyMode) {
       const vms = voiceDuration * 1000;
-      storyR = createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang() });
+      storyR = storyRef = createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang(), use3d: state.story3d, mood: state.storyMood, camera: state.storyCamera, quality: state.quality });
+      log(storyR.is3d ? "🎬 موتور ۳بعدی Three.js فعال شد (نور، سایه و دوربین سینمایی)." : "موتور ۳بعدی در دسترس نبود؛ نسخهٔ ساده استفاده شد.", storyR.is3d ? "success" : "info");
       captions = []; let prev = 0;
       state.storyTl.lines.forEach(l => { const a = Math.min(1, l.start / vms), b = Math.min(1, l.end / vms); if (a > prev) captions.push({ text: "", start: prev, end: a }); captions.push({ text: l.text, start: a, end: b }); prev = b; });
       captions.push({ text: "", start: prev, end: 1.01 });
@@ -2548,6 +2606,7 @@ async function renderVideo(voiceBlob) {
     log(`خروجی نهایی: ${formatVideoTime(state.renderedDurationSeconds)} · ${blob.type || mime}`, "success");
     return blob;
   } finally {
+    try { storyRef?.dispose?.(); } catch (_) {}
     try { voiceSource?.stop(); } catch (_) {}
     try { musicSource?.stop(); } catch (_) {}
     try { await audioCtx?.close(); } catch (_) {}
