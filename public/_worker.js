@@ -1022,6 +1022,8 @@ async function tts(request, env) {
       const role = String(b.role || '').toLowerCase();
       const emotion = String(b.emotion || '').toLowerCase();
       const slot = Math.max(0, Math.min(6, Number(b.slot) || 0));
+      const trait = String(b.trait || '').toLowerCase().slice(0, 60);
+      const seed = Math.max(0, Math.min(4294967295, Math.floor(Number(b.seed) || 0)));
       const roleVoice = ROLE_VOICES[role] ? (env[ROLE_VOICE_ENV[role]] || ROLE_VOICES[role]) : '';
       let voices = [...new Set([roleVoice, configuredVoice, 'JBFqnCBsd6RMkjVDRZzb'].filter(Boolean))];
       // A character must never fall back to a voice of the other gender.
@@ -1036,7 +1038,7 @@ async function tts(request, env) {
           const parts = [];
           let failed = false;
           for (let i = 0; i < chunks.length; i++) {
-            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, model.id === 'eleven_v3' ? withEmotionTag(chunks[i], emotion) : chunks[i], language, typeof role === 'string' ? role : '', emotion);
+            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, model.id === 'eleven_v3' ? withEmotionTag(shapeSpoken(chunks[i], emotion), emotion) : shapeSpoken(chunks[i], emotion), language, typeof role === 'string' ? role : '', emotion, { trait, seed });
             if (!result.ok) {
               lastError = result;
               failed = true;
@@ -1217,10 +1219,10 @@ async function cloudflareTtsFallback(ai, text, language) {
   }
 }
 
-async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language, role = '', emotion = '') {
+async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language, role = '', emotion = '', extra = {}) {
   let last = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await elevenLabsTTS(apiKey, voice, model, text, language, role, emotion);
+    const result = await elevenLabsTTS(apiKey, voice, model, text, language, role, emotion, extra);
     if (result.ok) return result;
     last = result;
     if (![408, 429, 500, 502, 503, 504].includes(result.status) || attempt === 1) break;
@@ -1275,9 +1277,21 @@ const EMOTION_STYLE = {
   sad: 'sad, soft, slow and low', worried: 'worried, hesitant, slightly shaky', thinking: 'thoughtful, slow, curious', neutral: 'relaxed and natural'
 };
 const EMOTION_TAG = { excited: '[excited]', happy: '[happy]', surprised: '[surprised]', sad: '[sad]', worried: '[nervous]', thinking: '[thoughtful]' };
-function emotionVoiceSettings(base, emotion) {
+function emotionVoiceSettings(base, emotion, trait = '') {
   const d = EMOTION_VOICE_DELTA[emotion] || EMOTION_VOICE_DELTA.neutral, c = v => Math.max(0, Math.min(1, v));
-  return { ...base, stability: c(base.stability + d.stability), style: c(base.style + d.style) };
+  // personality ("calm, shy", "energetic, playful"...) nudges how steady or lively the actor sounds
+  let ts = 0, tt = 0;
+  if (/calm|gentle|soft|shy|quiet|wise|serious|thought/.test(trait)) { ts += 0.08; tt -= 0.06; }
+  if (/energetic|playful|cheerful|excited|lively|bubbly|funny|bright/.test(trait)) { ts -= 0.07; tt += 0.1; }
+  if (/confident|bold|strong|authorit/.test(trait)) { ts += 0.02; tt += 0.06; }
+  return { ...base, stability: c(base.stability + d.stability + ts), style: c(base.style + d.style + tt) };
+}
+// Light punctuation shaping so the actor performs the emotion (no words are added).
+function shapeSpoken(text, emotion) {
+  let t = String(text || '').trim();
+  if ((emotion === 'excited' || emotion === 'surprised') && !/[!؟?!…]$/.test(t)) t = t.replace(/[.،,]+$/, '') + '!';
+  if ((emotion === 'sad' || emotion === 'thinking' || emotion === 'worried') && /[.]$/.test(t)) t = t.slice(0, -1) + '…';
+  return t;
 }
 function withEmotionTag(text, emotion) { const tag = EMOTION_TAG[emotion]; return tag ? tag + ' ' + text : text; }
 const GEMINI_VOICE_POOL = { male: ['Charon', 'Puck', 'Fenrir', 'Orus'], female: ['Kore', 'Leda', 'Zephyr', 'Aoede'] };
@@ -1295,13 +1309,13 @@ const ROLE_VOICE_SETTINGS = {
   girl: { stability: 0.3, similarity_boost: 0.8, style: 0.52 },
   child: { stability: 0.26, similarity_boost: 0.78, style: 0.58 }
 };
-async function elevenLabsTTS(apiKey, voice, model, text, language, role = '', emotion = '') {
+async function elevenLabsTTS(apiKey, voice, model, text, language, role = '', emotion = '', extra = {}) {
   try {
     const languageCode = { en:"en", ar:"ar", tr:"tr", ur:"ur", hi:"hi", fa:"fa", ps:"ps", ru:"ru", es:"es", fr:"fr", de:"de", id:"id", uz:"uz" }[language] || null;
     const body = {
       text,
       model_id: model,
-      voice_settings: { ...emotionVoiceSettings(ROLE_VOICE_SETTINGS[role] || { stability: 0.36, similarity_boost: 0.82, style: 0.42 }, emotion), use_speaker_boost: true }
+      voice_settings: { ...emotionVoiceSettings(ROLE_VOICE_SETTINGS[role] || { stability: 0.36, similarity_boost: 0.82, style: 0.42 }, emotion, extra.trait), use_speaker_boost: true }, ...(extra.seed ? { seed: extra.seed } : {})
     };
     // language_code is supported by v3; multilingual_v2 ignores it.
     if (languageCode && model !== 'eleven_multilingual_v2') body.language_code = languageCode;
