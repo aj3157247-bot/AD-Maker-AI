@@ -11,7 +11,8 @@ const state = {
   duration: 15,
   script: "",
   scriptMode: "ai",
-  buildMode: "pro",
+  buildMode: "story",
+  wizStep: 1,
   customScript: "",
   activeView: "preview",
   busy: false,
@@ -164,8 +165,8 @@ function renderShell() {
 
           <div class="field focus-core output-type-field">
             <div class="section-tabs">
-              <button type="button" class="section-tab active" data-section="media"><b>بخش ۱</b><span>🎬 تبلیغ با عکس و ویدئوی من</span><small>گویندگی روی رسانه‌های خودت</small></button>
-              <button type="button" class="section-tab" data-section="story"><b>بخش ۲</b><span>🎭 انیمیشن داستانی</span><small>شخصیت‌ها با صدای خودشان</small></button>
+              <button type="button" class="section-tab active" data-section="story"><span>🎭 انیمیشن داستانی</span><small>فقط داستان را بنویس</small></button>
+              <button type="button" class="section-tab" data-section="media"><span>🎬 تبلیغ با رسانه‌های من</span><small>عکس و ویدئوی خودت</small></button>
             </div>
           </div>
 
@@ -173,6 +174,11 @@ function renderShell() {
             <div class="field">
               <div class="field-title"><label for="storyDesc">سناریوی انیمیشن <span class="req">*</span></label></div>
               <textarea id="storyDesc" rows="6" placeholder="مثلاً: یک دختر دنبال فیلم‌ها با دوبله فارسی است اما پیدا نمی‌کند. یک پسر به او می‌گوید اپلیکیشن و وب‌سایت VidPik را استفاده کند و راحت فیلم، سریال و انیمیشن‌ها را با دوبله فارسی دانلود کند."></textarea>
+              <div class="ex-chips"><span>نمونه:</span>
+                <button type="button" data-ex="یک زن و یک مرد در کافه نشسته‌اند. زن می‌گوید دنبال هدیه برای تولد مادرش است اما وقت ندارد. مرد فروشگاه آنلاین «گل‌بازار» را معرفی می‌کند که همان روز هدیه را درب خانه می‌رساند. زن خوشحال می‌شود و تشکر می‌کند.">🎁 معرفی فروشگاه</button>
+                <button type="button" data-ex="یک دختر و یک پسر در پارک هستند. دختر می‌گوید یادگیری انگلیسی برایش سخت است. پسر اپلیکیشن «زبان‌آموز» را نشان می‌دهد که با بازی و داستان انگلیسی یاد می‌دهد. دختر هیجان‌زده می‌شود و می‌گوید از همین امشب شروع می‌کند.">📚 اپلیکیشن آموزشی</button>
+                <button type="button" data-ex="یک مرد و یک کودک در اتاق نشیمن هستند. کودک می‌پرسد چرا آسمان آبی است. مرد کمی فکر می‌کند و با شوخی جواب می‌دهد. هر دو می‌خندند.">😄 داستان کوتاه</button>
+              </div>
               <div class="hint">شخصیت‌ها (دختر، پسر، مرد، زن، کودک)، مکان (پارک، کافه، خیابان…) و حال‌وهوا (غروب، شب…) را بنویس. AI کارگردانی می‌کند: گفتگو، احساس، حرکات، نور و دوربین ۳بعدی؛ و هر شخصیت با صدای خودش حرف می‌زند.</div>
             </div>
             <div class="story3d-opts">
@@ -275,6 +281,7 @@ function renderShell() {
 
         <section class="production card focus-studio-only">
           <div class="section-head"><div><small>مرحله ۲</small><h2>ساخت خودکار</h2></div><span id="overallState" class="state-dot">● آماده</span></div>
+          <div id="castRow" class="cast-row" hidden></div>
           <div class="progress-card">
             <div class="progress-top"><div><strong id="progressTitle">آماده شروع</strong><small id="progressText">اطلاعات را وارد کن و ساخت را شروع کن.</small></div><b id="progressPercent">0%</b></div>
             <div class="progress-track"><i id="bar"></i></div>
@@ -1434,6 +1441,8 @@ function bindStudioOptions() {
     const story = state.buildMode === "story";
     $$(".section-tab").forEach(b => { const on = (b.dataset.section === "story") === story; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
     const panel = $("#storyPanel"); if (panel) panel.hidden = !story;
+    const wsRoot = $(".mobile-workspace"); if (wsRoot) wsRoot.dataset.mode = story ? "story" : "media";
+    if (typeof refreshWizard === "function") refreshWizard();
     const descField = $("#desc")?.closest(".field"); if (descField) descField.style.display = story ? "none" : "";
     const durField = $("#duration")?.closest(".field"); if (durField) durField.style.display = story ? "none" : "";
     $$(".quality-field").forEach(x => { const q = $("#qualityState"); if (q) q.textContent = state.quality === "hd" ? "کیفیت بالا · 1080p" : "روان · 720p"; });
@@ -1555,8 +1564,78 @@ function bindWorkspaceNavigation() {
   setFocus("studio");
 }
 
+
+// ---------------------------------------------------------------------------------------------
+// Step-by-step wizard: 1 story → 2 style & voices → 3 build & download. One thing on screen at a time.
+// ---------------------------------------------------------------------------------------------
+function initWizard() {
+  const root = $(".mobile-workspace"); if (!root || $("#wizBar")) return;
+  const tag = (el, steps) => { if (el) el.dataset.w = steps; };
+  tag($(".setup > .section-head"), "");
+  tag($("#desc")?.closest(".field"), "1"); tag($(".quick-grid"), "1"); tag($(".output-type-field"), "1");
+  tag($("#storyPanel"), "1 2"); tag($("#storyDesc")?.closest(".field"), "1"); tag($(".story3d-opts"), "2");
+  tag($("#hijabToggle")?.closest(".anim-toggle"), "2"); tag($(".voice-legend"), "");
+  tag($(".creation-mode-field"), "2"); tag($(".media-field"), "1"); tag($(".button-row"), "");
+  tag($(".production"), "3"); tag($(".result"), "3"); tag($(".library"), "lib"); tag($(".view-switch"), "");
+  // rarely-needed options live in one collapsed box
+  const adv = document.createElement("details"); adv.className = "adv"; adv.dataset.w = "2";
+  adv.innerHTML = "<summary>⚙️ تنظیمات بیشتر <small>زیرنویس، موسیقی، کیفیت، پلتفرم</small></summary>";
+  const row = $(".button-row");
+  [$("#selectedPlatform")?.closest(".field"), $(".compact-options"), $(".subtitle-field"), $(".quality-field")].forEach(n => { if (n) { n.classList.remove("focus-studio-only"); adv.appendChild(n); } });
+  row?.parentNode.insertBefore(adv, row);
+
+  const bar = document.createElement("div"); bar.id = "wizBar"; bar.className = "wiz-bar";
+  bar.innerHTML = [["1", "داستان"], ["2", "سبک و صدا"], ["3", "ساخت و دانلود"]].map(([n, l]) => `<button type="button" data-go="${n}"><i>${n}</i><span>${l}</span></button>`).join("<em></em>");
+  root.prepend(bar);
+  const nav = document.createElement("div"); nav.className = "wiz-nav"; nav.id = "wizNav";
+  nav.innerHTML = '<button type="button" id="wizBack" class="secondary">→ قبلی</button><button type="button" id="wizNext" class="primary">بعدی ←</button>';
+  document.body.appendChild(nav);
+
+  const story = () => state.buildMode === "story";
+  const valid = () => story() ? ($("#storyDesc")?.value || "").trim().length > 8 : (($("#desc")?.value || "").trim().length > 3 || state.assets.length > 0);
+  const warn = () => { const el = story() ? $("#storyDesc") : $("#desc"); if (el) { el.focus(); el.classList.add("shake"); setTimeout(() => el.classList.remove("shake"), 600); } };
+  window.goWizard = n => {
+    if (n > 1 && n !== 3 && !valid()) return warn();
+    if (n === 3 && !state.busy && !state.generated && !valid()) return warn();
+    state.wizStep = n; refreshWizard();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  bar.querySelectorAll("[data-go]").forEach(b => b.onclick = () => goWizard(Number(b.dataset.go)));
+  $("#wizBack").onclick = () => goWizard(Math.max(1, state.wizStep - 1));
+  $("#wizNext").onclick = () => {
+    if (state.wizStep === 1) return goWizard(2);
+    if (state.wizStep === 2) { if (!valid()) return warn(); goWizard(3); setTimeout(() => $("#scriptBtn")?.click(), 60); }
+  };
+  // example chips
+  $$(".ex-chips [data-ex]").forEach(b => b.onclick = () => { const t = $("#storyDesc"); if (t) { t.value = b.dataset.ex; t.focus(); } });
+  // library + new project
+  const prevNew = $("#newBtn").onclick;
+  $("#newBtn").onclick = e => { const r = prevNew ? prevNew(e) : undefined; const sd = $("#storyDesc"); if (sd) sd.value = ""; state.wizStep = 1; refreshWizard(); return r; };
+  const top = $(".top-actions");
+  if (top) { const lib = document.createElement("button"); lib.className = "icon-btn lib-btn"; lib.type = "button"; lib.innerHTML = "▣"; lib.title = "ویدئوهای من"; lib.onclick = () => { state.wizStep = state.wizStep === "lib" ? 1 : "lib"; refreshWizard(); }; top.prepend(lib); }
+  refreshWizard();
+}
+function refreshWizard() {
+  const root = $(".mobile-workspace"); if (!root || !$("#wizBar")) return;
+  const step = state.wizStep, lib = step === "lib";
+  root.dataset.wiz = String(step);
+  $$("#wizBar [data-go]").forEach(b => { const n = Number(b.dataset.go); b.classList.toggle("active", n === step); b.classList.toggle("done", !lib && n < step); });
+  $("#wizBar").hidden = lib;
+  $$(".workspace-panel[data-workspace]").forEach(x => { x.hidden = lib ? x.dataset.workspace !== "library" : x.dataset.workspace !== "preview"; });
+  if (lib) renderVideoLibrary();
+  const nav = $("#wizNav"), next = $("#wizNext"), back = $("#wizBack");
+  nav.hidden = lib || step === 3 && !true;
+  back.style.visibility = step === 1 || lib ? "hidden" : "visible";
+  next.style.display = step === 3 || lib ? "none" : "";
+  back.textContent = step === 3 ? "✏️ تغییر داستان" : "→ قبلی";
+  if (step === 3) { back.style.visibility = "visible"; back.onclick = () => goWizard(1); } else back.onclick = () => goWizard(Math.max(1, step - 1));
+  next.textContent = step === 1 ? "بعدی ←" : (state.buildMode === "story" ? "✨ ساخت انیمیشن" : "✦ ساخت تبلیغ");
+  document.body.dataset.wiz = String(step);
+}
+
 bindWorkspaceNavigation();
 bindChoiceControls();
+initWizard();
 updateBuildModeUI();
 updatePlatformUI();
 updateVideoAnalysisUI();
@@ -2030,8 +2109,24 @@ const EMO_GAIN = { happy: 1.04, excited: 1.12, sad: 0.82, worried: 0.9, surprise
 // room acoustics + background ambience per setting: [reverb seconds, reverb level, ambience lowpass Hz, ambience level]
 const ROOM_FX = { room: [0.9, 0.1, 420, 0.006], street: [0.45, 0.05, 1000, 0.022], park: [0.3, 0.035, 3800, 0.012], cafe: [1.2, 0.13, 1800, 0.02], office: [0.8, 0.09, 650, 0.012], mall: [2.0, 0.17, 1500, 0.022] };
 
+// stable number per character: the same character keeps the same timbre in every line
+function strHash(str) { let h = 2166136261; for (const ch of String(str)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return (h >>> 0) % 4294967295; }
+// personality changes the pace a little ("calm, shy" = slower, "energetic" = faster, "elderly" = slower)
+function traitRate(trait) {
+  const t = String(trait || "").toLowerCase(); let r = 1;
+  if (/calm|gentle|soft|shy|quiet|wise|thought/.test(t)) r *= 0.97;
+  if (/energetic|playful|cheerful|excited|lively|bubbly|funny|bright/.test(t)) r *= 1.04;
+  if (/elder|old|grand/.test(t)) r *= 0.94;
+  return r;
+}
+const ROLE_ICON = { man: "🧔", woman: "👩", boy: "👦", girl: "👧", child: "🧒" };
+function showCast(story, results) {
+  const box = $("#castRow"); if (!box) return;
+  box.innerHTML = story.characters.map(c => { const r = results.find(x => x.charId === c.id); return `<div class="cast-chip"><i>${ROLE_ICON[c.type] || "🎭"}</i><div><b>${escapeHtml(c.name)}</b><small>${escapeHtml(ROLE_LABEL[c.type] || "")} · 🎙 ${escapeHtml(r?.voice ? "صدای اختصاصی" : "صدای AI")}</small></div></div>`; }).join("");
+  box.hidden = false;
+}
 async function fetchLineAudio(text, role, extra = {}) {
-  const j = await api("/api/tts", { text, language: state.language, role, emotion: extra.emotion || "neutral", slot: extra.slot || 0, name: extra.name || "", trait: extra.trait || "" }, 90000);
+  const j = await api("/api/tts", { text, language: state.language, role, emotion: extra.emotion || "neutral", slot: extra.slot || 0, name: extra.name || "", trait: extra.trait || "", seed: extra.seed || 0 }, 90000);
   let blob = null;
   if (j.audio) blob = base64ToBlob(j.audio, j.mime || "audio/mpeg");
   else if (j.audioParts?.length) blob = await mergeAudioParts(j.audioParts, j.mime || "audio/mpeg");
@@ -2051,10 +2146,10 @@ async function synthesizeStoryVoices(story) {
       const i = next++, l = lines[i], c = charOf(l.who);
       let res = null, err = null;
       for (let a = 0; a < 2 && !res; a++) {
-        try { res = await fetchLineAudio(l.text, c.type, { emotion: l.emotion, slot: slotOf(c), name: c.name, trait: c.trait }); } catch (e) { err = e; await wait(900); }
+        try { res = await fetchLineAudio(l.text, c.type, { emotion: l.emotion, slot: slotOf(c), name: c.name, trait: c.trait, seed: strHash(c.id + c.name) }); } catch (e) { err = e; await wait(900); }
       }
       if (!res) { fatal = err || new Error("ساخت صدا ناموفق بود."); return; }
-      out[i] = { ...res, role: c.type, charId: c.id, emotion: l.emotion, slot: slotOf(c) };
+      out[i] = { ...res, role: c.type, charId: c.id, emotion: l.emotion, slot: slotOf(c), trait: c.trait || "" };
       done++;
       setProgress(40 + (done / lines.length) * 22, "گویندگی شخصیت‌ها", `${done} از ${lines.length} دیالوگ با صدای شخصیت خودش ساخته شد`);
     }
@@ -2070,6 +2165,7 @@ async function synthesizeStoryVoices(story) {
   const roleVoice = {}; out.forEach(r => { roleVoice[r.role] = r.voice || r.provider; });
   const fv = new Set(FEMALE.map(r => roleVoice[r]).filter(Boolean)), mv = new Set(MALE.map(r => roleVoice[r]).filter(Boolean));
   if ([...fv].some(v => mv.has(v))) log("⚠️ برای یکی از نقش‌ها صدای هم‌جنس پیدا نشد و صدای نقش دیگر استفاده شد. Voice IDهای ELEVENLABS_VOICE_* را بررسی کن.", "error");
+  showCast(story, out);
   log(`صدای ${out.length} دیالوگ ساخته شد (${used.size || 1} صدای مختلف · ${out[0]?.provider || "TTS"}).`, "success");
   return out;
 }
@@ -2084,7 +2180,7 @@ async function mixStoryAudio(story, results) {
     for (const r of results) bufs.push(await ctx.decodeAudioData(await r.blob.arrayBuffer()));
     // small pitch/pace offset so two characters of one type never sound identical
     const OFFS = [0, 0.045, -0.04, 0.08];
-    const rates = results.map(r => roleRate(r.role, r.provider) * (EMO_RATE[r.emotion] || 1) * (1 + (OFFS[r.slot % OFFS.length] || 0)));
+    const rates = results.map(r => roleRate(r.role, r.provider) * (EMO_RATE[r.emotion] || 1) * traitRate(r.trait) * (1 + (OFFS[r.slot % OFFS.length] || 0)));
     const tl = buildTimeline(story, bufs.map((b, i) => b.duration / rates[i] * 1000));
     const sr = 44100, totalSec = tl.total / 1000 + 0.3;
     const off = new OfflineAudioContext(2, Math.ceil(totalSec * sr), sr);

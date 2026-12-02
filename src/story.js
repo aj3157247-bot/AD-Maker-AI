@@ -578,8 +578,7 @@ export function createStoryRenderer(cfg) {
     const v = ctx.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.75);
     v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, end ? "rgba(0,0,0,.35)" : gl3 ? "rgba(0,0,0,.32)" : "rgba(0,0,0,.5)"); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
     if (!end) {
-      const sc = scenes[sceneIndexAt(ms)], st = ms - sc.start;
-      if (st < 1600) pill(ctx, W / 2, H * 0.1, `${scenes.length > 1 ? "صحنه " + (sc.si + 1) + " · " : ""}${SET_LABEL[sc.setting] || ""}`, 40 * u, clamp(st / 350) * clamp((1600 - st) / 400));
+      const sc = scenes[sceneIndexAt(ms)];
       const cur = sc.lines.find(l => ms >= l.start && ms < l.end), ch = cur && chars.get(cur.who), slot = cur && sc.slots.find(s => s.id === cur.who);
       const hd3 = gl3 && cur ? gl3.heads.get(cur.who) : null;
       if (ch && slot) pill(ctx, clamp(hd3 ? hd3.footX : slot.x, W * 0.18, W * 0.82), hd3 ? Math.min(H * 0.93, hd3.footY + 70 * u) : groundY + 78 * u, ch.name, 34 * u, clamp((ms - cur.start) / 250) * clamp((cur.end - ms) / 250 + 0.4), "#ffffff22", "#ffffff44");
