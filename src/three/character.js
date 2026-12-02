@@ -58,11 +58,11 @@ export function buildCharacter(ch, { hijab = true } = {}) {
 
   // ---- torso (pivot at pelvis, leans/twists)
   const chestL = shY - hipY;
-  const chestMesh = new THREE.Mesh(new THREE.CapsuleGeometry(tr, Math.max(0.01, chestL - 2 * tr * 0.8), 8, 18), outfitM);
-  chestMesh.position.y = chestL / 2; chestMesh.scale.set(1.12 * P.sw + 0.12, 1, 0.78); torso.add(chestMesh);
+  const prof = [[0.001, 0], [0.78, 0.0], [0.86, 0.18], [0.96, 0.42], [1.04, 0.66], [1.02, 0.84], [0.8, 0.95], [0.46, 0.99], [0.3, 1.0], [0.001, 1.0]].map(q => new THREE.Vector2(q[0] * tr, q[1] * chestL));
+  const chestMesh = new THREE.Mesh(new THREE.LatheGeometry(prof, 32), outfitM); chestMesh.scale.set(1.12 * P.sw + 0.12, 1, 0.74); torso.add(chestMesh);
   const belt = new THREE.Mesh(new THREE.TorusGeometry(tr * 0.95, tr * 0.07, 8, 28), mat(ch.type === "man" ? "#3a2a22" : "#ffffff", { roughness: 0.6 })); belt.rotation.x = Math.PI / 2; belt.position.y = tr * 0.35; belt.scale.set(1.15 * P.sw + 0.12, 0.8, 1); torso.add(belt);
   if (ch.type === "man" || ch.type === "boy") { // collar
-    [-1, 1].forEach(sd => { const c = new THREE.Mesh(new THREE.BoxGeometry(tr * 0.5, tr * 0.12, tr * 0.5), mat("#ffffff", { roughness: 0.6 })); c.position.set(sd * tr * 0.3, chestL - tr * 0.12, tr * 0.52); c.rotation.z = -sd * 0.6; torso.add(c); });
+    const col = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.4, hr * 0.085, 10, 24), mat("#f4f4f8", { roughness: 0.6 })); col.rotation.x = Math.PI / 2; col.position.set(0, chestL - tr * 0.04, tr * 0.06); col.scale.set(1.2, 1, 1.0); torso.add(col);
     if (ch.tie) { const tie = new THREE.Mesh(new THREE.BoxGeometry(tr * 0.22, tr * 1.3, tr * 0.08), mat(ch.tie)); tie.position.set(0, chestL - tr * 0.8, tr * 0.62); torso.add(tie); }
   }
   // neck
@@ -113,7 +113,7 @@ export function buildCharacter(ch, { hijab = true } = {}) {
 
   // hair / hijab / accessories
   const topCap = (r, th) => new THREE.Mesh(new THREE.SphereGeometry(r, 28, 18, 0, TAU, 0, th), hairM);
-  const backShell = (r, th, wedge, m = hairM) => { const s = new THREE.Mesh(new THREE.SphereGeometry(r, 28, 18, Math.PI / 2 + wedge, TAU - 2 * wedge, 0, th), m); s.material = m.clone(); s.material.side = THREE.DoubleSide; return s; };
+  const backShell = (r, th, wedge, m = hairM, t0 = 0) => { const s = new THREE.Mesh(new THREE.SphereGeometry(r, 28, 18, Math.PI / 2 + wedge, TAU - 2 * wedge, t0, Math.max(0.05, th - t0)), m); s.material = m.clone(); s.material.side = THREE.DoubleSide; return s; };
   if (scarfOn) {
     const cap = new THREE.Mesh(new THREE.SphereGeometry(hr * 1.1, 28, 18, 0, TAU, 0, Math.PI * 0.3), scarfM); cap.position.set(0, hr * 0.02, -hr * 0.04); cap.scale.set(0.97, 1.08, 1.0); head.add(cap);
     const sh = backShell(hr * 1.14, Math.PI * 0.68, 0.95, scarfM); sh.position.set(0, -hr * 0.02, -hr * 0.1); sh.scale.set(0.96, 1.1, 1.02); head.add(sh);
@@ -121,17 +121,17 @@ export function buildCharacter(ch, { hijab = true } = {}) {
     const drape = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.98, hr * 1.55, hr * 1.5, 28, 1, true), (() => { const m = scarfM.clone(); m.side = THREE.DoubleSide; return m; })()); drape.position.set(0, -hr * 1.15, -hr * 0.05); drape.scale.z = 0.82; head.add(drape);
   } else {
     const style = ch.hairStyle || (ch.type === "woman" ? "long" : ch.type === "girl" ? "braids" : ch.type === "child" ? "tuft" : "short");
-    const cap = topCap(hr * 1.06, Math.PI * (style === "bald" ? 0 : 0.43)); cap.position.set(0, hr * 0.04, -hr * 0.05); cap.scale.set(0.96, 1.08, 1.02); head.add(cap);
-    if (style !== "bald") { const bs = backShell(hr * 1.07, Math.PI * (style === "long" || style === "braids" ? 0.78 : 0.62), 1.05); bs.position.set(0, hr * 0.0, -hr * 0.08); bs.scale.set(0.96, 1.08, 1.02); head.add(bs); }
+    const cap = topCap(hr * 1.06, Math.PI * (style === "bald" ? 0 : 0.31)); cap.position.set(0, hr * 0.05, -hr * 0.1); cap.rotation.x = -0.18; cap.scale.set(0.97, 1.08, 1.03); head.add(cap);
+    if (style !== "bald") { const bs = backShell(hr * 1.07, Math.PI * (style === "long" || style === "braids" ? 0.8 : 0.6), 1.2, hairM, Math.PI * 0.26); bs.position.set(0, hr * 0.0, -hr * 0.08); bs.scale.set(0.96, 1.08, 1.02); head.add(bs); }
     if (style === "long") { const back = seg(hr * 3.2, hr * 0.9, hairM, 1.05, 0.55); back.position.set(0, hr * 0.5, -hr * 0.62); head.add(back); }
     if (style === "braids") [-1, 1].forEach(sd => { const b = seg(hr * 2.6, hr * 0.28, hairM); b.position.set(sd * hr * 0.98, -hr * 0.1, -hr * 0.1); b.rotation.z = sd * 0.08; head.add(b); head.add(ball(hr * 0.2, mat("#ffcf4a"), sd * hr * 1.07, -hr * 2.62, -hr * 0.1)); });
     if (style === "tuft") head.add(ball(hr * 0.3, hairM, 0, hr * 1.1, hr * 0.1, 1, 1.3, 1));
     if (style === "bun") head.add(ball(hr * 0.42, hairM, 0, hr * 1.1, -hr * 0.35));
-    if (style !== "bald") { const fr = ball(hr * 0.9, hairM, hr * (ch.type === "man" ? 0.06 : -0.05), hr * 0.62, hr * 0.38, 0.9, 0.3, 0.52); fr.rotation.z = ch.type === "man" ? 0.14 : -0.1; head.add(fr); }
+    if (style !== "bald") { const fr = ball(hr * 0.9, hairM, hr * (ch.type === "man" ? 0.1 : -0.06), hr * 0.86, hr * 0.3, 0.92, 0.2, 0.55); fr.rotation.z = ch.type === "man" ? 0.14 : -0.1; head.add(fr); }
   }
   if (ch.beard && ch.type === "man") {
-    const bm = mat(ch.hair, { roughness: 0.7 }), b = new THREE.Mesh(new THREE.SphereGeometry(hr * 1.03, 26, 14, Math.PI / 2 - 1.25, 2.5, Math.PI * 0.6, Math.PI * 0.3), bm); b.material.side = THREE.DoubleSide; b.scale.set(0.95, 1.07, 0.99); head.add(b);
-    const mus = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.045, hr * 0.28, 4, 8), bm); mus.rotation.z = Math.PI / 2; mus.position.set(0, -hr * 0.27, hr * 0.9); head.add(mus);
+    const bm = mat(ch.hair, { roughness: 0.7 }), b = new THREE.Mesh(new THREE.SphereGeometry(hr * 1.02, 26, 14, Math.PI / 2 - 0.95, 1.9, Math.PI * 0.68, Math.PI * 0.24), bm); b.material.side = THREE.DoubleSide; b.scale.set(0.95, 1.07, 0.99); head.add(b);
+    const mus = new THREE.Mesh(new THREE.CapsuleGeometry(hr * 0.045, hr * 0.28, 4, 8), bm); mus.rotation.z = Math.PI / 2; mus.position.set(0, -hr * 0.25, hr * 0.92); head.add(mus);
   }
   if (ch.glasses) {
     const gm = mat("#1d1d28", { roughness: 0.3, metalness: 0.4 });

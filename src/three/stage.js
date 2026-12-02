@@ -79,8 +79,8 @@ export function createThreeStage(cfg) {
       const kinds = n === 1 ? ["medium", "close", "medium", "close"] : ["two", "medium", "two", "close", "medium"], kind = (cur && (cur.emotion === "excited" || cur.emotion === "surprised") && idx % 2 === 0) ? "close" : kinds[idx % kinds.length];
       const hs = speaker.h;
       if (kind === "two" && other) { const w = Math.abs(speaker.x - other.x) + 1.35; F = { x: lerp(other.x, speaker.x, 0.62), y: 1.15, z: 0 }; d = Math.max(dFit(w), dFitH(1.9)); az = (speaker.x < other.x ? 1 : -1) * 0.2; }
-      else if (kind === "medium") { F = { x: speaker.x, y: hs * 0.74, z: speaker.z }; d = Math.max(dFit(1.2), dFitH(1.25)); az = (speaker.x < S.cx ? 1 : -1) * 0.16; }
-      else { F = { x: speaker.x, y: hs * 0.87, z: speaker.z }; d = Math.max(dFit(0.82), dFitH(0.85)); az = (speaker.x < S.cx ? 1 : -1) * 0.24; }
+      else if (kind === "medium") { F = { x: speaker.x, y: hs * 0.74, z: speaker.z }; d = Math.max(dFit(1.7), dFitH(1.7)); az = (speaker.x < S.cx ? 1 : -1) * 0.16; }
+      else { F = { x: speaker.x, y: hs * 0.87, z: speaker.z }; d = Math.max(dFit(1.15), dFitH(1.15)); az = (speaker.x < S.cx ? 1 : -1) * 0.24; }
       const lt = cur ? (ms - cur.start) / 1000 : 0; d *= 1 - 0.05 * clamp(lt / 3); // slow push-in during a line
     }
     if (mode === "orbit") az += 0.55 * Math.sin(t * 0.32);
