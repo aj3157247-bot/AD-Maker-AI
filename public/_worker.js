@@ -1020,10 +1020,14 @@ async function tts(request, env) {
         : [{ id: 'eleven_flash_v2_5', maxChars: 12000 }, { id: 'eleven_v3', maxChars: 4200 }];
       const configuredVoice = env.ELEVENLABS_VOICE_ID || '';
       const role = String(b.role || '').toLowerCase();
+      const emotion = String(b.emotion || '').toLowerCase();
+      const slot = Math.max(0, Math.min(6, Number(b.slot) || 0));
       const roleVoice = ROLE_VOICES[role] ? (env[ROLE_VOICE_ENV[role]] || ROLE_VOICES[role]) : '';
       let voices = [...new Set([roleVoice, configuredVoice, 'JBFqnCBsd6RMkjVDRZzb'].filter(Boolean))];
       // A character must never fall back to a voice of the other gender.
       if (roleVoice) voices = await roleVoiceCandidates(env, role, roleVoice);
+      // Two characters of the same type (two women, two men...) must not share one voice: rotate the candidates by slot.
+      if (slot > 0 && voices.length > 1) { const k = slot % voices.length; voices = [...voices.slice(k), ...voices.slice(0, k)]; }
 
       let lastError = null;
       for (const voice of voices) {
@@ -1032,7 +1036,7 @@ async function tts(request, env) {
           const parts = [];
           let failed = false;
           for (let i = 0; i < chunks.length; i++) {
-            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, chunks[i], language, typeof role === 'string' ? role : '');
+            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, model.id === 'eleven_v3' ? withEmotionTag(chunks[i], emotion) : chunks[i], language, typeof role === 'string' ? role : '', emotion);
             if (!result.ok) {
               lastError = result;
               failed = true;
@@ -1066,7 +1070,7 @@ async function tts(request, env) {
     // GEMINI_API_KEY. It explicitly supports Persian (Afghanistan) and Southern
     // Pashto, and returns standard WAV audio.
     if (env.GEMINI_API_KEY) {
-      const result = await geminiTtsFallback(env.GEMINI_API_KEY, text, language, String(b.role || '').toLowerCase());
+      const result = await geminiTtsFallback(env.GEMINI_API_KEY, text, language, String(b.role || '').toLowerCase(), String(b.emotion || '').toLowerCase(), Number(b.slot) || 0);
       if (result.ok) return json(result.data);
       errors.push({ provider: 'gemini-tts', status: result.status || 502, code: result.code || 'gemini_tts_failed', detail: result.detail || '' });
     }
@@ -1074,7 +1078,7 @@ async function tts(request, env) {
     // 3) OpenRouter TTS fallback. The existing OPENROUTER_API_KEY can route to
     // Google's current Gemini 3.8 Flash-Lite TTS without another secret.
     if (env.OPENROUTER_API_KEY) {
-      const result = await openRouterTtsFallback(env.OPENROUTER_API_KEY, text, language, String(b.role || '').toLowerCase());
+      const result = await openRouterTtsFallback(env.OPENROUTER_API_KEY, text, language, String(b.role || '').toLowerCase(), Number(b.slot) || 0);
       if (result.ok) return json(result.data);
       errors.push({ provider: 'openrouter-tts', status: result.status || 502, code: result.code || 'openrouter_tts_failed', detail: result.detail || '' });
     }
@@ -1104,7 +1108,7 @@ async function tts(request, env) {
   }
 }
 
-async function geminiTtsFallback(apiKey, text, language, role = '') {
+async function geminiTtsFallback(apiKey, text, language, role = '', emotion = '', slot = 0) {
   try {
     const chunks = splitTtsText(text, 3500);
     const parts = [];
@@ -1119,11 +1123,11 @@ async function geminiTtsFallback(apiKey, text, language, role = '') {
             content: [{
               type: 'text',
               text: chunk,
-              annotations: [{ type: 'speech_metadata', style: role ? 'natural, expressive conversational dialogue spoken by a ' + role : 'warm, natural, clear, professional advertising narration' }]
+              annotations: [{ type: 'speech_metadata', style: role ? 'natural, expressive conversational dialogue spoken by a ' + role + (EMOTION_STYLE[emotion] ? ', ' + EMOTION_STYLE[emotion] : '') : 'warm, natural, clear, professional advertising narration' }]
             }]
           }],
           response_format: { type: 'audio', mime_type: 'audio/wav' },
-          generation_config: { speech_config: [{ voice: GEMINI_ROLE_VOICES[role] || 'Kore' }] }
+          generation_config: { speech_config: [{ voice: geminiVoiceFor(role, slot) }] }
         })
       });
       if (!response.ok) return { ok: false, status: response.status, code: 'gemini_tts_http_error', detail: await safeGoogleError(response) };
@@ -1158,7 +1162,7 @@ function extractInteractionAudio(data) {
   return null;
 }
 
-async function openRouterTtsFallback(apiKey, text, language, role = '') {
+async function openRouterTtsFallback(apiKey, text, language, role = '', slot = 0) {
   try {
     const chunks = splitTtsText(text, 3500);
     const parts = [];
@@ -1173,7 +1177,7 @@ async function openRouterTtsFallback(apiKey, text, language, role = '') {
         body: JSON.stringify({
           model: 'google/gemini-3.8-flash-lite-tts',
           input: chunk,
-          voice: GEMINI_ROLE_VOICES[role] || 'Kore',
+          voice: geminiVoiceFor(role, slot),
           response_format: 'mp3'
         })
       });
@@ -1213,10 +1217,10 @@ async function cloudflareTtsFallback(ai, text, language) {
   }
 }
 
-async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language, role = '') {
+async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language, role = '', emotion = '') {
   let last = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await elevenLabsTTS(apiKey, voice, model, text, language, role);
+    const result = await elevenLabsTTS(apiKey, voice, model, text, language, role, emotion);
     if (result.ok) return result;
     last = result;
     if (![408, 429, 500, 502, 503, 504].includes(result.status) || attempt === 1) break;
@@ -1261,6 +1265,29 @@ function splitTtsText(text, maxChars = 8500) {
   return chunks.filter(Boolean);
 }
 
+// Emotion changes how the voice is performed: livelier (low stability, high style) when excited, calmer when sad / thinking.
+const EMOTION_VOICE_DELTA = {
+  excited: { stability: -0.1, style: 0.22 }, happy: { stability: -0.05, style: 0.14 }, surprised: { stability: -0.12, style: 0.2 },
+  sad: { stability: 0.14, style: -0.1 }, worried: { stability: 0.02, style: 0.06 }, thinking: { stability: 0.1, style: -0.12 }, neutral: { stability: 0, style: 0 }
+};
+const EMOTION_STYLE = {
+  excited: 'very excited, energetic, bright', happy: 'cheerful, smiling, warm', surprised: 'surprised, amazed, higher pitch',
+  sad: 'sad, soft, slow and low', worried: 'worried, hesitant, slightly shaky', thinking: 'thoughtful, slow, curious', neutral: 'relaxed and natural'
+};
+const EMOTION_TAG = { excited: '[excited]', happy: '[happy]', surprised: '[surprised]', sad: '[sad]', worried: '[nervous]', thinking: '[thoughtful]' };
+function emotionVoiceSettings(base, emotion) {
+  const d = EMOTION_VOICE_DELTA[emotion] || EMOTION_VOICE_DELTA.neutral, c = v => Math.max(0, Math.min(1, v));
+  return { ...base, stability: c(base.stability + d.stability), style: c(base.style + d.style) };
+}
+function withEmotionTag(text, emotion) { const tag = EMOTION_TAG[emotion]; return tag ? tag + ' ' + text : text; }
+const GEMINI_VOICE_POOL = { male: ['Charon', 'Puck', 'Fenrir', 'Orus'], female: ['Kore', 'Leda', 'Zephyr', 'Aoede'] };
+function geminiVoiceFor(role, slot = 0) {
+  const base = GEMINI_ROLE_VOICES[role] || 'Kore';
+  if (!slot) return base;
+  const pool = (role === 'girl' || role === 'woman' || role === 'child') ? GEMINI_VOICE_POOL.female : GEMINI_VOICE_POOL.male;
+  const i = Math.max(0, pool.indexOf(base));
+  return pool[(i + slot) % pool.length];
+}
 const ROLE_VOICE_SETTINGS = {
   man: { stability: 0.46, similarity_boost: 0.85, style: 0.34 },
   woman: { stability: 0.4, similarity_boost: 0.84, style: 0.42 },
@@ -1268,13 +1295,13 @@ const ROLE_VOICE_SETTINGS = {
   girl: { stability: 0.3, similarity_boost: 0.8, style: 0.52 },
   child: { stability: 0.26, similarity_boost: 0.78, style: 0.58 }
 };
-async function elevenLabsTTS(apiKey, voice, model, text, language, role = '') {
+async function elevenLabsTTS(apiKey, voice, model, text, language, role = '', emotion = '') {
   try {
     const languageCode = { en:"en", ar:"ar", tr:"tr", ur:"ur", hi:"hi", fa:"fa", ps:"ps", ru:"ru", es:"es", fr:"fr", de:"de", id:"id", uz:"uz" }[language] || null;
     const body = {
       text,
       model_id: model,
-      voice_settings: { ...(ROLE_VOICE_SETTINGS[role] || { stability: 0.36, similarity_boost: 0.82, style: 0.42 }), use_speaker_boost: true }
+      voice_settings: { ...emotionVoiceSettings(ROLE_VOICE_SETTINGS[role] || { stability: 0.36, similarity_boost: 0.82, style: 0.42 }, emotion), use_speaker_boost: true }
     };
     // language_code is supported by v3; multilingual_v2 ignores it.
     if (languageCode && model !== 'eleven_multilingual_v2') body.language_code = languageCode;
@@ -1500,24 +1527,32 @@ async function storyScript(request, env) {
     const languageNames = { en:"English", ar:"Arabic", tr:"Turkish", ur:"Urdu", hi:"Hindi", fa:"Persian", ps:"Pashto", ru:"Russian", es:"Spanish", fr:"French", de:"German", id:"Indonesian", uz:"Uzbek" };
     const lang = languageNames[b.language] || "Persian";
     const minLines = Math.max(4, Math.min(30, Number(b.minLines) || 6));
-    const maxLines = Math.max(minLines, Math.min(40, Number(b.maxLines) || 12));
-    const prompt = `You are a screenwriter for short animated social-media videos. Turn the user's scenario into a short animated dialogue between characters.
+    const maxLines = Math.max(minLines, Math.min(40, Number(b.maxLines) || 14));
+    const moodPref = ['day', 'sunset', 'night', 'neon', 'warm'].includes(b.mood) ? b.mood : '';
+    const camPref = ['orbit', 'dolly', 'static', 'handheld'].includes(b.camera) ? b.camera : '';
+    const prompt = `You are the screenwriter AND the director of a short, professional 3D animated film (Pixar-style characters rendered in real-time 3D). Turn the user's scenario into a dialogue-driven animation with full 3D direction.
 
-RULES
+CONTENT RULES
 1. The scenario is the ONLY source of content. Keep every point it makes. Do NOT add new facts, features, prices, claims, products or links. You may write natural conversational wording and short reactions (for example "really?" or "thank you!"), but never new information.
-2. Characters: use the characters the scenario mentions. Allowed types: girl, boy, man, woman, child. If it mentions only one, you may add one natural helper. Maximum 4 characters. Each gets a short "id" (like girl1), a "type", and optional hex colors "outfit" and "hair".
-3. Every line is ONE character speaking: 3 to 16 words, natural spoken ${lang} (colloquial but polite), no emojis, no stage directions, no speaker-name prefix, no brackets.
-4. If the scenario names an app, website or brand, write it exactly as intended (fix capitalisation, e.g. VidPik) and put it in "appName"; otherwise "appName" is "". Mark the lines that introduce or explain it with "show":"app"; all other lines "show":"none".
-5. "emotion" per line is one of: neutral, happy, sad, surprised, thinking, worried, excited.
-6. Use 1 to 3 scenes. "setting" is one of: room, street, park, cafe, office, mall (default room). Within a scene, list the lines in speaking order.
-7. Total number of lines: between ${minLines} and ${maxLines}.
-8. "cta" is a very short call-to-action phrase ONLY if the scenario implies one (for example to use or download the app); otherwise "".
+2. Characters: use the characters the scenario mentions. Allowed types: girl, boy, man, woman, child. If it mentions only one, you may add one natural helper. Maximum 4 characters. Each gets a short "id" (like girl1), a "type", a first "name" suited to ${lang} (max 10 letters, a real common name), and a short "trait" in English describing personality for the voice actor (for example "warm, calm, confident" or "shy, curious, soft-spoken").
+3. Character look (give every character a distinct look): "outfit" and "hair" and optional "pants", "skin", "eyes" as hex colors; "hairStyle" one of short, long, braids, tuft, bun, bald; "beard" true/false (men only); "glasses" true/false.
+4. Every line is ONE character speaking: 3 to 16 words, natural spoken ${lang} (colloquial but polite), no emojis, no stage directions, no speaker-name prefix, no brackets.
+5. If the scenario names an app, website or brand, write it exactly as intended (fix capitalisation, e.g. VidPik) and put it in "appName"; otherwise "appName" is "". Mark the lines that introduce or explain it with "show":"app"; all other lines "show":"none".
+6. Total number of lines: between ${minLines} and ${maxLines}.
+7. "cta" is a very short call-to-action phrase ONLY if the scenario implies one (for example to use or download the app); otherwise "".
+
+DIRECTION RULES (this is what makes it look professional)
+8. Use 1 to 4 scenes. Change the scene only when the story really moves to another place or time. "setting" is one of: room, street, park, cafe, office, mall. Pick the place the scenario describes (default room).
+9. Each scene has a lighting "mood": ${moodPref ? `use "${moodPref}" for every scene` : 'one of day, sunset, night, neon, warm. Choose from the story (morning or normal day = day; evening = sunset; night = night; tech, party or futuristic = neon; cosy indoor or cafe = warm)'}.
+10. Each scene has a "camera": ${camPref ? `use "${camPref}" for every scene` : 'one of auto (cinematic cuts between close-ups, medium and wide shots; best default), orbit (slow circular move, good for reveals), dolly (slow push-in, good for emotional or important scenes), handheld (documentary feel)'}.
+11. "emotion" per line is one of: neutral, happy, sad, surprised, thinking, worried, excited. Make the emotions follow the story arc (for example worried at the problem, surprised at the discovery, happy or excited at the solution). Do not leave every line neutral.
+12. "action" per line is the body language of the speaker: none, wave (greeting), point (showing something), nod (agreeing), shake (disagreeing), shrug (not knowing), thumbsup (approval), laugh. Use it on about a third of the lines, where it fits naturally; greetings get wave.
 Return ONLY valid JSON, no markdown, in exactly this shape:
-{"title":"","appName":"","cta":"","characters":[{"id":"girl1","type":"girl","outfit":"#e85d9a","hair":"#2b1b14"}],"scenes":[{"setting":"room","lines":[{"who":"girl1","text":"","emotion":"neutral","show":"none"}]}]}
+{"title":"","appName":"","cta":"","characters":[{"id":"girl1","type":"girl","name":"","trait":"","outfit":"#e85d9a","hair":"#2b1b14","hairStyle":"braids","glasses":false,"beard":false}],"scenes":[{"setting":"room","mood":"day","camera":"auto","lines":[{"who":"girl1","text":"","emotion":"neutral","show":"none","action":"none"}]}]}
 
 Scenario (${lang}):
 ${scenario}`;
-    const jobs = textJobs(env, request, prompt, 3500).map(j => j.then(r => {
+    const jobs = textJobs(env, request, prompt, 4800).map(j => j.then(r => {
       const parsed = tryParseJson(r.result);
       if (!parsed || !Array.isArray(parsed.characters) || !Array.isArray(parsed.scenes) || !parsed.scenes.length) throw new Error(`${r.provider} returned no usable story`);
       return { provider: r.provider, story: parsed };
