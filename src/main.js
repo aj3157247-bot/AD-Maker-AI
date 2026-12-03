@@ -1,3 +1,5 @@
+import { createRealRenderer, buildRealShots } from "./real.js";
+import { canEncodeOffline, encodeOffline, mixForExport } from "./offline.js";
 import "./style.css";
 import { normalizeStory, buildLocalStory, buildTimeline, computeEnvelope, createStoryRenderer } from "./story.js";
 import { buildLocalStoryboard, normalizeStoryboard, enrichStoryboard, createAnimatedRenderer } from "./animation.js";
@@ -36,7 +38,9 @@ const state = {
   imageAI: null,
   storyboard: null,
   sceneImages: [],
-  hijab: true,
+  hijab: false,
+  realImages: null,
+  realFallback: false,
   story: null,
   storyTl: null,
   storyEnvs: null,
@@ -165,8 +169,9 @@ function renderShell() {
 
           <div class="field focus-core output-type-field">
             <div class="section-tabs">
-              <button type="button" class="section-tab active" data-section="story"><span>🎭 انیمیشن داستانی</span><small>فقط داستان را بنویس</small></button>
-              <button type="button" class="section-tab" data-section="media"><span>🎬 تبلیغ با رسانه‌های من</span><small>عکس و ویدئوی خودت</small></button>
+              <button type="button" class="section-tab active" data-section="story"><span>🎭 انیمیشن ۳بعدی</span></button>
+              <button type="button" class="section-tab" data-section="real"><span>🎥 انیمیشن واقعی</span></button>
+              <button type="button" class="section-tab" data-section="media"><span>🎬 تبلیغ با رسانه</span></button>
             </div>
           </div>
 
@@ -194,7 +199,7 @@ function renderShell() {
                     <option value="warm">🕯️ گرم و صمیمی</option>
                   </select>
                 </label>
-                <label>دوربین
+                <label class="only-3d">دوربین
                   <select id="storyCamera">
                     <option value="auto">🎥 کارگردان خودکار</option>
                     <option value="orbit">🔄 چرخشی</option>
@@ -204,9 +209,9 @@ function renderShell() {
                   </select>
                 </label>
               </div>
-              <label class="anim-toggle"><input type="checkbox" id="story3dToggle" checked><span>موتور واقعی ۳بعدی (WebGL) — اگر خاموش شود، نسخهٔ ساده استفاده می‌شود</span></label>
+              <label class="anim-toggle only-3d"><input type="checkbox" id="story3dToggle" checked><span>موتور واقعی ۳بعدی (WebGL) — اگر خاموش شود، نسخهٔ ساده استفاده می‌شود</span></label>
             </div>
-            <label class="anim-toggle"><input type="checkbox" id="hijabToggle" checked><span>روسری برای شخصیت‌های زن و دختر</span></label>
+            <label class="anim-toggle"><input type="checkbox" id="hijabToggle"><span>روسری برای شخصیت‌های زن و دختر (اختیاری)</span></label>
             <div class="voice-legend"><span>🧔 مرد</span><span>👩 زن</span><span>👦 پسر</span><span>👧 دختر</span><span>🧒 کودک</span></div>
           </div>
 
@@ -1438,25 +1443,26 @@ function bindSubtitleControls() {
 
 function bindStudioOptions() {
   const apply = () => {
-    const story = state.buildMode === "story";
-    $$(".section-tab").forEach(b => { const on = (b.dataset.section === "story") === story; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
+    const story = state.buildMode === "story" || state.buildMode === "real";
+    const secKey = state.buildMode === "story" ? "story" : state.buildMode === "real" ? "real" : "media";
+    $$(".section-tab").forEach(b => { const on = b.dataset.section === secKey; b.classList.toggle("active", on); b.setAttribute("aria-pressed", on ? "true" : "false"); });
     const panel = $("#storyPanel"); if (panel) panel.hidden = !story;
-    const wsRoot = $(".mobile-workspace"); if (wsRoot) wsRoot.dataset.mode = story ? "story" : "media";
+    const wsRoot = $(".mobile-workspace"); if (wsRoot) wsRoot.dataset.mode = secKey;
     if (typeof refreshWizard === "function") refreshWizard();
     const descField = $("#desc")?.closest(".field"); if (descField) descField.style.display = story ? "none" : "";
     const durField = $("#duration")?.closest(".field"); if (durField) durField.style.display = story ? "none" : "";
     $$(".quality-field").forEach(x => { const q = $("#qualityState"); if (q) q.textContent = state.quality === "hd" ? "کیفیت بالا · 1080p" : "روان · 720p"; });
     $$(".seg-opt[data-quality]").forEach(b => b.classList.toggle("active", b.dataset.quality === state.quality));
-    if (story && $("#scriptBtn")) $("#scriptBtn").textContent = "🎭 ساخت انیمیشن داستانی";
+    if (story && $("#scriptBtn")) $("#scriptBtn").textContent = state.buildMode === "real" ? "🎥 ساخت انیمیشن واقعی" : "🎭 ساخت انیمیشن داستانی";
   };
   $$(".section-tab").forEach(b => {
     b.onclick = e => {
       e.preventDefault();
-      state.buildMode = b.dataset.section === "story" ? "story" : "pro";
+      state.buildMode = b.dataset.section === "story" ? "story" : b.dataset.section === "real" ? "real" : "pro";
       state.scriptMode = "ai";
       $$(".creation-mode[data-build-mode]").forEach(x => x.classList.toggle("active", x.dataset.buildMode === state.buildMode));
       updateBuildModeUI(); apply();
-      log(state.buildMode === "story" ? "بخش ۲: انیمیشن داستانی فعال شد." : "بخش ۱: تبلیغ با رسانه‌های خودت فعال شد.", "success");
+      log(state.buildMode === "story" ? "بخش انیمیشن ۳بعدی فعال شد." : state.buildMode === "real" ? "بخش انیمیشن واقعی فعال شد." : "بخش تبلیغ با رسانه‌های خودت فعال شد.", "success");
     };
   });
   $$(".seg-opt[data-quality]").forEach(b => { b.onclick = e => { e.preventDefault(); state.quality = b.dataset.quality; apply(); }; });
@@ -1591,7 +1597,7 @@ function initWizard() {
   nav.innerHTML = '<button type="button" id="wizBack" class="secondary">→ قبلی</button><button type="button" id="wizNext" class="primary">بعدی ←</button>';
   document.body.appendChild(nav);
 
-  const story = () => state.buildMode === "story";
+  const story = () => state.buildMode === "story" || state.buildMode === "real";
   const valid = () => story() ? ($("#storyDesc")?.value || "").trim().length > 8 : (($("#desc")?.value || "").trim().length > 3 || state.assets.length > 0);
   const warn = () => { const el = story() ? $("#storyDesc") : $("#desc"); if (el) { el.focus(); el.classList.add("shake"); setTimeout(() => el.classList.remove("shake"), 600); } };
   window.goWizard = n => {
@@ -1629,7 +1635,7 @@ function refreshWizard() {
   next.style.display = step === 3 || lib ? "none" : "";
   back.textContent = step === 3 ? "✏️ تغییر داستان" : "→ قبلی";
   if (step === 3) { back.style.visibility = "visible"; back.onclick = () => goWizard(1); } else back.onclick = () => goWizard(Math.max(1, step - 1));
-  next.textContent = step === 1 ? "بعدی ←" : (state.buildMode === "story" ? "✨ ساخت انیمیشن" : "✦ ساخت تبلیغ");
+  next.textContent = step === 1 ? "بعدی ←" : (state.buildMode === "story" || state.buildMode === "real" ? "✨ ساخت انیمیشن" : "✦ ساخت تبلیغ");
   document.body.dataset.wiz = String(step);
 }
 
@@ -1650,7 +1656,7 @@ $("#demoBtn").onclick = () => {
 
 $("#scriptBtn").onclick = async () => {
   if (state.busy) return;
-  if (state.buildMode === "story") return runStoryPipeline();
+  if (state.buildMode === "story" || state.buildMode === "real") return runStoryPipeline();
   const brand = brandName(), desc = $("#desc").value.trim();
   const customScript = $("#customScript").value.trim();
   state.customScript = customScript;
@@ -2221,6 +2227,34 @@ async function mixStoryAudio(story, results) {
   } finally { try { await ctx.close(); } catch (_) {} }
 }
 
+// Realistic mode: AI paints cinematic photo-real shots (wide shot per scene + a close-up per speaker).
+async function generateRealImages(story, tl) {
+  state.realImages = new Map(); state.realFallback = false;
+  const shots = buildRealShots(story, tl, state.storyMood, state.hijab);
+  setStage(3); setProgress(65, "تصویرسازی واقعی", `ساخت ${shots.length} نمای سینمایی...`);
+  log(`🖼️ AI در حال ساخت ${shots.length} تصویر سینمایی واقعی است (چند دقیقه صبر کن)...`);
+  const ratio = outputRatio(state.platform), queue = [...shots];
+  let done = 0, stop = false;
+  const worker = async () => {
+    while (queue.length && !stop) {
+      const shot = queue.shift();
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const r = await api("/api/generate-image", { prompt: shot.prompt, aspect: ratio }, 80000);
+          if (r?.image) { state.realImages.set(shot.key, await loadImageFromBase64(r.image, r.mime)); done++; setProgress(65 + (done / shots.length) * 5, "تصویرسازی واقعی", `${done} از ${shots.length} تصویر ساخته شد`); break; }
+        } catch (e) {
+          if (/no_image_provider/i.test(String(e?.message || e))) { stop = true; break; }
+          await wait(1500);
+        }
+      }
+    }
+  };
+  await Promise.race([Promise.all([worker(), worker()]), wait(170000)]);
+  stop = true;
+  if (!state.realImages.size) { state.realFallback = true; log("سرویس تصویرسازی فعال نیست یا جواب نداد؛ به‌جای آن انیمیشن ۳بعدی ساخته می‌شود.", "info"); }
+  else log(`${state.realImages.size} تصویر واقعی آماده شد.`, "success");
+}
+
 async function runStoryPipeline() {
   if (state.busy) return;
   const desc = ($("#storyDesc")?.value || "").trim();
@@ -2257,6 +2291,7 @@ async function runStoryPipeline() {
     const mixed = await mixStoryAudio(story, results);
     state.voiceBlob = mixed.voiceBlob; state.storyTl = mixed.tl; state.storyEnvs = mixed.envs;
     state.durationAuto = true; state.duration = Math.ceil(mixed.tl.total / 1000);
+    if (state.buildMode === "real") await generateRealImages(story, mixed.tl);
     state.generated = true;
     await performRender(true);
   } catch (e) {
@@ -2366,7 +2401,7 @@ async function generateSceneImages(sb) {
 async function renderVideo(voiceBlob) {
   if (!voiceBlob || !voiceBlob.size) throw new Error("گویندگی صوتی آماده نیست؛ ابتدا گویندگی AI را با موفقیت بساز.");
   const animMode = state.buildMode === "animation";
-  const storyMode = state.buildMode === "story" && !!state.story && !!state.storyTl;
+  const storyMode = (state.buildMode === "story" || state.buildMode === "real") && !!state.story && !!state.storyTl;
   const ratio = outputRatio(state.platform);
   // Logical size (all drawing code uses these units). The real canvas is scaled down in
   // "smooth" mode: 720p is encoded in real time on phones without dropped frames, 1080p is not.
@@ -2425,6 +2460,7 @@ async function renderVideo(voiceBlob) {
     voiceSource.buffer = voiceBuf;
     voiceSource.connect(dest);
 
+    let musicBuf = null;
     if (music) {
       let buf;
       try {
@@ -2433,6 +2469,7 @@ async function renderVideo(voiceBlob) {
       } catch (_) {
         throw new Error("فایل موسیقی قابل خواندن یا تبدیل نیست. MP3/WAV/M4A را امتحان کن.");
       }
+      musicBuf = buf;
       musicSource = audioCtx.createBufferSource();
       musicSource.buffer = buf;
       musicSource.loop = true;
@@ -2499,8 +2536,9 @@ async function renderVideo(voiceBlob) {
     let storyR = null, captions;
     if (storyMode) {
       const vms = voiceDuration * 1000;
-      storyR = storyRef = createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang(), use3d: state.story3d, mood: state.storyMood, camera: state.storyCamera, quality: state.quality });
-      log(storyR.is3d ? "🎬 موتور ۳بعدی Three.js فعال شد (نور، سایه و دوربین سینمایی)." : "موتور ۳بعدی در دسترس نبود؛ نسخهٔ ساده استفاده شد.", storyR.is3d ? "success" : "info");
+      const useReal = state.buildMode === "real" && !state.realFallback && !!state.realImages?.size;
+      storyR = storyRef = useReal ? createRealRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, images: state.realImages, W, H }) : createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang(), use3d: state.story3d, mood: state.storyMood, camera: state.storyCamera, quality: state.quality });
+      if (storyR.isReal) log("🎥 انیمیشن واقعی: نماهای سینمایی AI با حرکت دوربین و صدای هر شخصیت.", "success"); else log(storyR.is3d ? "🎬 موتور ۳بعدی Three.js فعال شد (نور، سایه و دوربین سینمایی)." : "موتور ۳بعدی در دسترس نبود؛ نسخهٔ ساده استفاده شد.", storyR.is3d ? "success" : "info");
       captions = []; let prev = 0;
       state.storyTl.lines.forEach(l => { const a = Math.min(1, l.start / vms), b = Math.min(1, l.end / vms); if (a > prev) captions.push({ text: "", start: prev, end: a }); captions.push({ text: l.text, start: a, end: b }); prev = b; });
       captions.push({ text: "", start: prev, end: 1.01 });
@@ -2579,6 +2617,7 @@ async function renderVideo(voiceBlob) {
       try { const el = nxt.item.el; el.muted = true; el.pause(); if ((el.currentTime || 0) > 0.05) el.currentTime = 0; } catch (_) {}
     };
 
+    let offline = false;
     const drawFrame = elapsed => {
       const p = Math.min(1, elapsed / total);
       const caption = captionAt(captions, Math.min(elapsed, voiceDuration * 1000), voiceDuration * 1000);
@@ -2598,16 +2637,16 @@ async function renderVideo(voiceBlob) {
           const el = item.el;
           if (item.type === "video") {
             const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : item.duration;
-            if (activeVideoScene !== scene.index) {
+            if (!offline && activeVideoScene !== scene.index) {
               media.forEach(m => { if (m.type === "video" && m.el !== el) { try { m.el.pause(); } catch (_) {} } });
               activeVideoScene = scene.index;
               item.enterAt = elapsed; item.mode = "play"; item.lastCT = -1; item.lastCTAt = elapsed; item.bgReady = false;
               try { el.muted = true; el.loop = true; el.playbackRate = 1; if ((el.currentTime || 0) > 0.1) el.currentTime = 0; } catch (_) {}
               el.play().catch(() => {});
             }
-            prerollNext(scene.index, elapsed);
+            if (!offline) prerollNext(scene.index, elapsed);
             // Is the browser really playing the clip? (some mobile / in-app browsers silently block play())
-            if (item.mode === "play") {
+            if (!offline && item.mode === "play") {
               if (el.currentTime !== item.lastCT) { item.lastCT = el.currentTime; item.lastCTAt = elapsed; }
               const sinceEnter = elapsed - item.enterAt;
               if (el.paused && sinceEnter > 300) el.play().catch(() => {});
@@ -2617,7 +2656,7 @@ async function renderVideo(voiceBlob) {
                 if (!item.warned) { item.warned = true; log("مرورگر پخش خودکار ویدئو را مسدود کرد؛ ویدئو با روش جایگزین (هم‌زمان‌سازی زمانی) ساخته می‌شود. برای بهترین کیفیت سایت را در Chrome باز کن.", "info"); }
               }
             }
-            if (item.mode === "seek") {
+            if (!offline && item.mode === "seek") {
               const want = dur > 0.1 ? ((elapsed - item.enterAt) / 1000) % dur : 0;
               if (!el.seeking && Math.abs((el.currentTime || 0) - want) > 0.04) { try { el.currentTime = Math.min(want, Math.max(0, dur - 0.05)); } catch (_) {} }
             }
@@ -2663,43 +2702,84 @@ async function renderVideo(voiceBlob) {
       if (elapsed - lastProg > 300) { lastProg = elapsed; setProgress(66 + p * 32, "رندر ویدئو", `${Math.round(p * 100)}٪ از ویدئو ساخته شد`); }
     };
 
+    // 1) Exact frame-by-frame export (smooth on every phone). 2) Fallback: real-time recording.
+    let blob = null;
+    if (canEncodeOffline() && state.preciseExport !== false) {
+      try {
+        log("🎞️ رندر دقیق فریم‌به‌فریم شروع شد (روان و بدون لگ؛ روی گوشی کمی بیشتر طول می‌کشد). صفحه را باز نگه دار.", "info");
+        offline = true;
+        const mixed = await mixForExport(voiceBuf, musicBuf, total / 1000 + 0.2);
+        const seekVideo = async (el, want) => {
+          if (Math.abs((el.currentTime || 0) - want) < 0.012 && el.readyState >= 2) return;
+          await new Promise(res => {
+            let fin = false; const end = () => { if (!fin) { fin = true; el.removeEventListener("seeked", end); res(); } };
+            el.addEventListener("seeked", end); setTimeout(end, 2500);
+            try { el.currentTime = want; } catch (_) { end(); }
+          });
+          if (el.requestVideoFrameCallback) await new Promise(res => { const t = setTimeout(res, 120); el.requestVideoFrameCallback(() => { clearTimeout(t); res(); }); });
+        };
+        let lastScene = -1;
+        blob = await encodeOffline({
+          canvas, totalMs: total, fps: 30, bitrate: state.quality === "hd" ? 7000000 : 4000000, audio: mixed,
+          onProgress: p => setProgress(66 + p * 32, "رندر دقیق ویدئو", `${Math.round(p * 100)}٪ از ویدئو ساخته شد`),
+          drawAt: async t => {
+            if (!storyR && !anim && media.length) {
+              const sc = sceneAt(t);
+              if (sc.item?.type === "video") {
+                const el = sc.item.el;
+                if (lastScene !== sc.index) { lastScene = sc.index; try { el.pause(); el.muted = true; el.loop = false; } catch (_) {} }
+                const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : sc.item.duration;
+                const startAt = sceneTimeline[sc.index].start;
+                await seekVideo(el, dur > 0.1 ? Math.min(dur - 0.04, ((t - startAt) / 1000) % dur) : 0);
+              }
+            }
+            drawFrame(t);
+          }
+        });
+        blob.__precise = true; log("✅ رندر دقیق کامل شد.", "success");
+      } catch (e) {
+        blob = null; console.warn("offline export failed", e);
+        log("رندر دقیق در این مرورگر ممکن نشد؛ روش معمولی (ضبط زنده) استفاده می‌شود.", "info");
+      } finally { offline = false; activeVideoScene = -1; }
+    }
+    if (!blob) {
     drawFrame(0);
-    const start = performance.now();
-    voiceSource.start(0); if (musicSource) musicSource.start(0);
-    rec.start(500);
-
-    // Steady 30 fps pacing: draw on a fixed schedule instead of "whenever the last draw was
-    // 28 ms ago", which produced uneven frame spacing (visible as stutter) on 60 Hz screens.
-    const frameMs = 1000 / 30;
-    await new Promise((resolve, reject) => {
-      let raf = 0, nextDraw = 0;
-      const tick = now => {
-        try {
-          const elapsed = now - start;
-          if (elapsed >= total) {
-            cancelAnimationFrame(raf);
-            drawFrame(total - 1);
-            setTimeout(() => { if (rec.state !== "inactive") rec.stop(); resolve(); }, 180);
-            return;
+      const start = performance.now();
+      voiceSource.start(0); if (musicSource) musicSource.start(0);
+      rec.start(500);
+  
+      // Steady 30 fps pacing: draw on a fixed schedule instead of "whenever the last draw was
+      // 28 ms ago", which produced uneven frame spacing (visible as stutter) on 60 Hz screens.
+      const frameMs = 1000 / 30;
+      await new Promise((resolve, reject) => {
+        let raf = 0, nextDraw = 0;
+        const tick = now => {
+          try {
+            const elapsed = now - start;
+            if (elapsed >= total) {
+              cancelAnimationFrame(raf);
+              drawFrame(total - 1);
+              setTimeout(() => { if (rec.state !== "inactive") rec.stop(); resolve(); }, 180);
+              return;
+            }
+            if (elapsed >= nextDraw - 4) {
+              drawFrame(Math.max(0, elapsed));
+              nextDraw += frameMs;
+              if (elapsed > nextDraw + frameMs) nextDraw = elapsed + frameMs;
+            }
+            raf = requestAnimationFrame(tick);
+          } catch (e) {
+            cancelAnimationFrame(raf); try { if (rec.state !== "inactive") rec.stop(); } catch (_) {} reject(e);
           }
-          if (elapsed >= nextDraw - 4) {
-            drawFrame(Math.max(0, elapsed));
-            nextDraw += frameMs;
-            if (elapsed > nextDraw + frameMs) nextDraw = elapsed + frameMs;
-          }
-          raf = requestAnimationFrame(tick);
-        } catch (e) {
-          cancelAnimationFrame(raf); try { if (rec.state !== "inactive") rec.stop(); } catch (_) {} reject(e);
-        }
-      };
-      raf = requestAnimationFrame(tick);
-    });
-
-    let blob = await done;
+        };
+        raf = requestAnimationFrame(tick);
+      });
+      blob = await done;
+    }
     if (blob.size < 10000) throw new Error("فایل ویدئو بسیار کوچک یا خالی ساخته شد. دوباره تلاش کن.");
     state.renderedDurationSeconds = total / 1000;
-    blob = await addOutputDurationMetadata(blob, state.renderedDurationSeconds);
-    log(`خروجی نهایی: ${formatVideoTime(state.renderedDurationSeconds)} · ${blob.type || mime}`, "success");
+    if (!blob.__precise) blob = await addOutputDurationMetadata(blob, state.renderedDurationSeconds);
+    log(`خروجی نهایی: ${formatVideoTime(state.renderedDurationSeconds)} · ${blob.type || "video"}`, "success");
     return blob;
   } finally {
     try { storyRef?.dispose?.(); } catch (_) {}

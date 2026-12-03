@@ -155,13 +155,13 @@ export function computeEnvelope(buffer, rate = 1) {
   for (let i = 1; i < n; i++) vis[i] = vis[i - 1] * 0.5 + vis[i] * 0.5;
   return { hop: 0.03 / rate, env, vis };
 }
-function ampAt(e, tSec) {
+export function ampAt(e, tSec) {
   if (!e || tSec < 0) return 0;
   const f = tSec / e.hop, i = Math.floor(f);
   if (i >= e.env.length) return 0;
   return lerp(e.env[i], e.env[Math.min(e.env.length - 1, i + 1)], f - i);
 }
-function visAt(e, tSec) { if (!e?.vis || tSec < 0) return 0.5; const i = Math.min(e.vis.length - 1, Math.floor(tSec / e.hop)); return e.vis[i] ?? 0.5; }
+export function visAt(e, tSec) { if (!e?.vis || tSec < 0) return 0.5; const i = Math.min(e.vis.length - 1, Math.floor(tSec / e.hop)); return e.vis[i] ?? 0.5; }
 
 // ------------------------------------------------------------------ characters
 const TYPE_DEF = {

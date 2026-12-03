@@ -603,3 +603,10 @@ body{padding-bottom:96px}
 @keyframes shk{0%,100%{transform:none}20%{transform:translateX(-7px)}40%{transform:translateX(7px)}60%{transform:translateX(-5px)}80%{transform:translateX(5px)}}
 .section-head h2{font-size:20px!important}
 .story3d-opts{margin-top:0}
+
+/* v97b — third section: realistic animation */
+.section-tabs{grid-template-columns:repeat(3,1fr)!important}
+.section-tab span{font-size:12.5px!important;line-height:1.5}
+.mobile-workspace[data-mode="real"] .creation-mode-field,.mobile-workspace[data-mode="real"] .media-field,.mobile-workspace[data-mode="real"] .adv .field:has(#selectedPlatform),.mobile-workspace[data-mode="real"] .adv .compact-options .color-row{display:none!important}
+.mobile-workspace[data-mode="real"] .stage-grid,.mobile-workspace[data-mode="real"] .script-details{display:none!important}
+.mobile-workspace[data-mode="real"] .only-3d{display:none!important}
