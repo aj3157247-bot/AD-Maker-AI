@@ -1,14 +1,16 @@
 // A fully rigged stylised 3D character built from primitives: skeleton of joints, face with
 // blinking eyes, brows, lip-sync mouth, hair/hijab styles and emotion + gesture animation.
 import * as THREE from "three";
-import { mat, clamp, lerp, damp, wrapPi, TAU } from "./util.js";
+import { mat, clamp, lerp, damp, wrapPi, TAU, canvasTex } from "./util.js";
+let _shadowTex = null;
+const shadowTex = () => _shadowTex || (_shadowTex = canvasTex(128, 128, (g, w, h) => { const r = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2); r.addColorStop(0, "rgba(0,0,0,.85)"); r.addColorStop(0.55, "rgba(0,0,0,.35)"); r.addColorStop(1, "rgba(0,0,0,0)"); g.fillStyle = r; g.fillRect(0, 0, w, h); }, { wrap: false }));
 
 const PROFILE = {
-  man: { h: 1.76, hs: 1.0, sw: 1.0, th: 1.0 },
-  woman: { h: 1.64, hs: 0.98, sw: 0.86, th: 0.88 },
-  boy: { h: 1.42, hs: 1.12, sw: 0.8, th: 0.8 },
-  girl: { h: 1.32, hs: 1.14, sw: 0.74, th: 0.74 },
-  child: { h: 1.02, hs: 1.32, sw: 0.66, th: 0.7 }
+  man: { h: 1.76, hs: 1.1, sw: 1.0, th: 1.0 },
+  woman: { h: 1.64, hs: 1.12, sw: 0.86, th: 0.88 },
+  boy: { h: 1.42, hs: 1.22, sw: 0.8, th: 0.8 },
+  girl: { h: 1.32, hs: 1.24, sw: 0.74, th: 0.74 },
+  child: { h: 1.02, hs: 1.42, sw: 0.66, th: 0.7 }
 };
 export const charHeight = type => (PROFILE[type] || PROFILE.man).h;
 
@@ -28,7 +30,7 @@ const EMO = {
 
 export function buildCharacter(ch, { hijab = true } = {}) {
   const P = PROFILE[ch.type] || PROFILE.man, h = P.h, dressy = ch.type === "woman" || ch.type === "girl";
-  const skinM = mat(ch.skin, { roughness: 0.58 }), outfitM = mat(ch.outfit, { roughness: 0.72 }), pantsM = mat(ch.pants, { roughness: 0.8 });
+  const skinM = mat(ch.skin, { roughness: 0.55, emissive: ch.skin, emissiveIntensity: 0.07 }), outfitM = mat(ch.outfit, { roughness: 0.72 }), pantsM = mat(ch.pants, { roughness: 0.8 });
   const hairM = mat(ch.hair, { roughness: 0.4, metalness: 0.08 }), shoeM = mat("#232633", { roughness: 0.45 });
   const darkM = mat("#1c1626", { roughness: 0.3 }), whiteM = mat("#ffffff", { roughness: 0.25 });
   const scarfOn = hijab && dressy, scarfM = mat(ch.scarf || "#d6407a", { roughness: 0.8 });
@@ -94,11 +96,12 @@ export function buildCharacter(ch, { hijab = true } = {}) {
   const eyes = [];
   [1, -1].forEach(sd => {
     const g = new THREE.Group(); g.position.set(sd * hr * 0.36, hr * 0.12, hr * 0.8); head.add(g);
-    g.add(ball(hr * 0.2, whiteM, 0, 0, 0, 1, 1.1, 0.62));
+    g.add(ball(hr * 0.235, whiteM, 0, 0, 0, 1, 1.1, 0.62));
     const iris = new THREE.Group(); g.add(iris);
-    iris.add(ball(hr * 0.115, mat(ch.eyes || "#4a3322", { roughness: 0.2 }), 0, 0, hr * 0.09, 1, 1, 0.5));
-    iris.add(ball(hr * 0.058, darkM, 0, 0, hr * 0.125, 1, 1, 0.5));
-    iris.add(ball(hr * 0.03, new THREE.MeshBasicMaterial({ color: "#ffffff" }), hr * 0.04, hr * 0.045, hr * 0.15));
+    iris.add(ball(hr * 0.14, mat(ch.eyes || "#4a3322", { roughness: 0.2 }), 0, 0, hr * 0.1, 1, 1, 0.5));
+    iris.add(ball(hr * 0.07, darkM, 0, 0, hr * 0.14, 1, 1, 0.5));
+    iris.add(ball(hr * 0.042, new THREE.MeshBasicMaterial({ color: "#ffffff" }), hr * 0.055, hr * 0.06, hr * 0.17));
+    const lash = new THREE.Mesh(new THREE.TorusGeometry(hr * 0.225, hr * (dressy ? 0.024 : 0.015), 6, 18, Math.PI * 0.9), dressy ? darkM : hairM); lash.rotation.z = Math.PI * 0.05; lash.position.set(0, hr * 0.02, hr * 0.1); g.add(lash);
     const lid = ball(hr * 0.215, skinM, 0, hr * 0.02, 0, 1, 1.12, 0.66); lid.scale.y = 0.001; g.add(lid);
     eyes.push({ g, iris, lid, sd });
   });
@@ -139,7 +142,9 @@ export function buildCharacter(ch, { hijab = true } = {}) {
     const br = new THREE.Mesh(new THREE.CylinderGeometry(hr * 0.02, hr * 0.02, hr * 0.2, 6), gm); br.rotation.z = Math.PI / 2; br.position.set(0, hr * 0.15, hr * 0.99); head.add(br);
   }
   Object.assign(rig, { hp, head, eyes, brows, mouth, inner, tongue, teeth, lip, P });
-  root.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  const blob = new THREE.Mesh(new THREE.CircleGeometry(h * 0.3, 28), new THREE.MeshBasicMaterial({ map: shadowTex(), transparent: true, depthWrite: false, opacity: 0.6, fog: false }));
+  blob.rotation.x = -Math.PI / 2; blob.position.y = 0.014; blob.scale.set(1.25, 0.8, 1); blob.userData.noShadow = true; root.add(blob);
+  root.traverse(o => { if (o.isMesh && !o.userData.noShadow) { o.castShadow = true; o.receiveShadow = true; } });
   return rig;
 }
 
@@ -191,11 +196,12 @@ export function poseCharacter(rig, st) {
   const mw = (0.78 + 0.5 * vis) * (0.9 + 0.2 * Math.max(0, E.smile)) * (1 - 0.25 * E.o), mh = Math.max(open * (1 - 0.45 * vis), E.o * 0.7 * (sp ? 0.5 : 1));
   A("smile", E.smile, 6); A("brow", E.brow + (sp ? a * 0.35 : 0), 8); A("browIn", E.browIn, 6); A("eye", E.eye, 7); A("mw", mw, 22); A("mh", mh, 26);
   const blinkPer = 3.2 + 0.9 * Math.sin(ph * 3), bp = ((t + ph * 2.1) % blinkPer), blink = bp < 0.15 ? Math.sin(bp / 0.15 * Math.PI) : 0;
-  const lookX = clamp((st.face?.yaw || 0) * 0.0 + (st.eyeX || 0), -1, 1), lookY = st.eyeY || 0;
+  const lookX = clamp((st.eyeX || 0) + Math.sin(t * 1.9 + ph) * 0.18 * Math.sin(t * 0.7 + ph * 2), -1, 1), lookY = (st.eyeY || 0) + Math.sin(t * 1.3 + ph * 1.7) * 0.1;
 
   // ----- write to the skeleton
   rig.body.position.y = bob + bounce;
   rig.hips.rotation.z = Math.sin(t * 0.9 + ph) * 0.012 * (1 - walk);
+  rig.hips.rotation.y = Math.sin(t * 0.5 + ph) * 0.03 * (1 - walk);
   rig.torso.rotation.set(p.tx, p.ty, p.tz);
   rig.hp.rotation.set(p.hx, p.hy, p.hz);
   rig.arms.forEach((arm, i) => { const k = i === 0 ? "L" : "R"; arm.sh.rotation.set(p["sx" + k], 0, arm.sd * p["sz" + k]); arm.el.rotation.set(p["ex" + k], 0, arm.sd * p["ez" + k]); });
