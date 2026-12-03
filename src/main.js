@@ -1591,7 +1591,7 @@ function initWizard() {
   row?.parentNode.insertBefore(adv, row);
 
   const bar = document.createElement("div"); bar.id = "wizBar"; bar.className = "wiz-bar";
-  bar.innerHTML = [["1", "داستان"], ["2", "سبک و صدا"], ["3", "ساخت و دانلود"]].map(([n, l]) => `<button type="button" data-go="${n}"><i>${n}</i><span>${l}</span></button>`).join("<em></em>");
+  bar.innerHTML = [["1", "داستان"], ["2", "سبک و صدا"], ["3", "ساخت"]].map(([n, l]) => `<button type="button" data-go="${n}"><i>${n}</i><span>${l}</span></button>`).join("<em></em>") + `<em></em><button type="button" data-go="lib" class="lib-tab"><i>📚</i><span>ویدئوهای من</span></button>`;
   root.prepend(bar);
   const nav = document.createElement("div"); nav.className = "wiz-nav"; nav.id = "wizNav";
   nav.innerHTML = '<button type="button" id="wizBack" class="secondary">→ قبلی</button><button type="button" id="wizNext" class="primary">بعدی ←</button>';
@@ -1606,7 +1606,7 @@ function initWizard() {
     state.wizStep = n; refreshWizard();
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  bar.querySelectorAll("[data-go]").forEach(b => b.onclick = () => goWizard(Number(b.dataset.go)));
+  bar.querySelectorAll("[data-go]").forEach(b => b.onclick = () => goWizard(b.dataset.go === "lib" ? "lib" : Number(b.dataset.go)));
   $("#wizBack").onclick = () => goWizard(Math.max(1, state.wizStep - 1));
   $("#wizNext").onclick = () => {
     if (state.wizStep === 1) return goWizard(2);
@@ -1617,16 +1617,14 @@ function initWizard() {
   // library + new project
   const prevNew = $("#newBtn").onclick;
   $("#newBtn").onclick = e => { const r = prevNew ? prevNew(e) : undefined; const sd = $("#storyDesc"); if (sd) sd.value = ""; state.wizStep = 1; refreshWizard(); return r; };
-  const top = $(".top-actions");
-  if (top) { const lib = document.createElement("button"); lib.className = "icon-btn lib-btn"; lib.type = "button"; lib.innerHTML = "▣"; lib.title = "ویدئوهای من"; lib.onclick = () => { state.wizStep = state.wizStep === "lib" ? 1 : "lib"; refreshWizard(); }; top.prepend(lib); }
   refreshWizard();
 }
 function refreshWizard() {
   const root = $(".mobile-workspace"); if (!root || !$("#wizBar")) return;
   const step = state.wizStep, lib = step === "lib";
   root.dataset.wiz = String(step);
-  $$("#wizBar [data-go]").forEach(b => { const n = Number(b.dataset.go); b.classList.toggle("active", n === step); b.classList.toggle("done", !lib && n < step); });
-  $("#wizBar").hidden = lib;
+  $$("#wizBar [data-go]").forEach(b => { const isLib = b.dataset.go === "lib", n = Number(b.dataset.go); b.classList.toggle("active", isLib ? lib : n === step); b.classList.toggle("done", !isLib && !lib && n < step); });
+  $("#wizBar").hidden = false;
   $$(".workspace-panel[data-workspace]").forEach(x => { x.hidden = lib ? x.dataset.workspace !== "library" : x.dataset.workspace !== "preview"; });
   if (lib) renderVideoLibrary();
   const nav = $("#wizNav"), next = $("#wizNext"), back = $("#wizBack");

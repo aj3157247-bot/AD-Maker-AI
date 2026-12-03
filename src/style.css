@@ -610,3 +610,10 @@ body{padding-bottom:96px}
 .mobile-workspace[data-mode="real"] .creation-mode-field,.mobile-workspace[data-mode="real"] .media-field,.mobile-workspace[data-mode="real"] .adv .field:has(#selectedPlatform),.mobile-workspace[data-mode="real"] .adv .compact-options .color-row{display:none!important}
 .mobile-workspace[data-mode="real"] .stage-grid,.mobile-workspace[data-mode="real"] .script-details{display:none!important}
 .mobile-workspace[data-mode="real"] .only-3d{display:none!important}
+
+/* library entry in the stepper */
+.wiz-bar{flex-wrap:wrap}
+.wiz-bar .lib-tab{flex:1 1 100%;margin-top:4px;background:#f6f4ff;border:1.5px dashed #cfc4ff;color:#4a3bd0}
+.wiz-bar .lib-tab i{background:transparent!important;font-size:18px}
+.wiz-bar .lib-tab.active{background:linear-gradient(135deg,#efeaff,#ffeefb);border-style:solid}
+.wiz-bar>em:nth-last-of-type(1){display:none}
