@@ -85,7 +85,7 @@ export function drawSet3D(ctx, cam, setting, t, W, H) {
 
 // returns the on-screen height (px above groundY) of the character
 export function drawChar3D(ctx, cam, ch, st, groundY) {
-  const type = ch.type, h = H3[type] || 170, t = st.t, dressy = type === "woman" || type === "girl";
+  const type = ch.type, h = (H3[type] || 170) * (ch.sk || 1), t = st.t, dressy = type === "woman" || type === "girl";
   const wx = ((st.x / cam.W) - 0.5) * 230, wz = st.z || 0;
   const face = (st.look || 0) * 0.3 + (cam.yaw * 0.5), cf = Math.cos(face), sf = Math.sin(face);
   const walkP = st.walk ? Math.sin(t * 10) : 0, idle = Math.sin(t * 2 + ch.ph) * 0.012 * h;
@@ -128,7 +128,7 @@ export function drawChar3D(ctx, cam, ch, st, groundY) {
       if (type === "girl") [-1, 1].forEach(sd => cap([sd * hr * 0.9, headY - hr * 0.2, -hr * 0.1], [sd * hr * 1.05, shY - h * 0.08, 0], hr * 0.28, hr * 0.2, hairC));
     }
     sphere(0, headY, 0, hr, skin);
-    if (ch.beard && type === "man") sphere(0, headY - hr * 0.86, hr * 0.46, hr * 0.36, "#4a3428");
+    if (ch.beard && type === "man") sphere(0, headY - hr * 0.86, hr * 0.46, hr * 0.36, ch.age === "old" ? "#e4e4ec" : "#4a3428");
     const open = st.speaking ? Math.min(1, (st.amp || 0) * 1.4) : 0;
     [-1, 1].forEach(sd => { const e = S(sd * hr * 0.38, headY + hr * 0.12, hr * 0.9); items.push({ d: e.d - hr * 0.9 * e.s / cam.F * 0 - 0.3, f() { const R = hr * 0.2 * e.s; ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.ellipse(e.x, e.y, R, R * 1.15, 0, 0, TAU); ctx.fill(); ctx.fillStyle = "#1f1a2e"; ctx.beginPath(); ctx.arc(e.x + (st.look || 0) * R * 0.25, e.y, R * 0.55, 0, TAU); ctx.fill(); } }); });
     const m = S(0, headY - hr * 0.38, hr * 0.92);
