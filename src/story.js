@@ -9,6 +9,7 @@ const easeOut = t => 1 - Math.pow(1 - clamp(t), 3);
 const easeInOut = t => { t = clamp(t); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
 const easeBack = t => { t = clamp(t); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); };
 import { makeCamera, drawFloor3D, drawSet3D, drawChar3D } from "./story3d.js";
+import { createThreeStage } from "./three/stage.js";
 // Older Android / in-app browsers lack ctx.roundRect; without it every character draw threw and only the room showed.
 if (typeof CanvasRenderingContext2D !== "undefined" && !CanvasRenderingContext2D.prototype.roundRect) {
   CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
@@ -36,13 +37,12 @@ const OUTFIT = ["#e85d9a", "#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ef4444"
 const SCARF = ["#7c5cff", "#e85d9a", "#0ea5a5", "#f59e0b"];
 const NAMES = { girl: "سارا", boy: "امیر", man: "کاوه", woman: "مریم", child: "آرین" };
 const EMO_EMOJI = { sad: "😕", worried: "😟", happy: "😄", surprised: "😮", thinking: "🤔", excited: "🤩" };
+const ACTIONS = ["none", "wave", "point", "nod", "shake", "shrug", "thumbsup", "laugh"];
+const MOODS = ["day", "sunset", "night", "neon", "warm"];
+const CAMERAS = ["auto", "orbit", "dolly", "static", "handheld"];
+const HAIRSTYLES = ["short", "long", "braids", "tuft", "bun", "bald"];
+const SKIN_HEX = ["#f1c9a5", "#e2b48c", "#d9a07a", "#f4d6b8", "#c68b63", "#a86f4a"];
 
-export function guessAge(s) {
-  const t = String(s || "").toLowerCase();
-  if (/(پدربزرگ|مادربزرگ|پیرمرد|پیرزن|بابابزرگ|grand|elder|\bold\b)/.test(t)) return "old";
-  if (/(نوجوان|teen)/.test(t)) return "teen";
-  return "";
-}
 export function guessType(s) {
   const t = String(s || "").toLowerCase();
   if (/(دختر|girl|daughter|کیژه)/.test(t)) return "girl";
@@ -54,16 +54,18 @@ export function guessType(s) {
 }
 
 function makeCharacter(id, type, i, raw = {}) {
-  const hairStyle = { man: "short", woman: "scarf", boy: "short", girl: "braids", child: "tuft" }[type];
-  let age = ["old", "teen"].includes(raw.age) ? raw.age : guessAge(`${id} ${raw.name || ""}`);
-  if ((age === "old" && type !== "man" && type !== "woman") || (age === "teen" && type !== "boy" && type !== "girl")) age = "";
-  const NAME_AGE = { oldman: "پدربزرگ", oldwoman: "مادربزرگ", teenboy: "نوجوان", teengirl: "نوجوان" };
+  const hairStyle = HAIRSTYLES.includes(raw.hairStyle) ? raw.hairStyle : { man: "short", woman: "long", boy: "short", girl: "braids", child: "tuft" }[type];
   return {
-    id, type, age, sk: age === "old" ? 0.96 : age === "teen" ? 1.12 : 1, name: NAME_AGE[age + type] || NAMES[type], ph: i * 1.7,
-    skin: SKIN[i % SKIN.length],
-    hair: isHex(raw.hair) ? raw.hair : age === "old" ? "#d9d9e2" : HAIR[(i * 2 + (type === "woman" ? 1 : 0)) % HAIR.length],
+    id, type, name: (typeof raw.name === "string" && raw.name.trim() && raw.name.length < 14 ? raw.name.trim() : NAMES[type]), ph: i * 1.7,
+    skin: isHex(raw.skin) ? raw.skin : SKIN[i % SKIN.length],
+    hair: isHex(raw.hair) ? raw.hair : HAIR[(i * 2 + (type === "woman" ? 1 : 0)) % HAIR.length],
     outfit: isHex(raw.outfit) ? raw.outfit : OUTFIT[(i + (type === "girl" ? 0 : 2)) % OUTFIT.length],
-    pants: i % 2 ? "#2f3b5c" : "#3b3f4f", scarf: SCARF[i % SCARF.length], beard: type === "man" && (age === "old" || i % 2 === 0), hairStyle
+    pants: isHex(raw.pants) ? raw.pants : i % 2 ? "#2f3b5c" : "#3b3f4f", scarf: isHex(raw.scarf) ? raw.scarf : SCARF[i % SCARF.length],
+    beard: raw.beard === true || (raw.beard === undefined && type === "man" && i % 2 === 0), hairStyle,
+    glasses: raw.glasses === true || (raw.glasses === undefined && (type === "man" || type === "woman") && i % 3 === 1),
+    tie: type === "man" && raw.tie !== false && i % 2 === 1 ? "#c0392b" : "",
+    eyes: isHex(raw.eyes) ? raw.eyes : ["#4a3322", "#2f4a3a", "#3a3f5c", "#5a3a22"][i % 4],
+    trait: typeof raw.trait === "string" ? raw.trait.slice(0, 40) : ""
   };
 }
 
@@ -85,16 +87,16 @@ export function normalizeStory(raw) {
     return chars.find(c => c.type === ty) || chars[0] || null;
   };
   const scenes = [];
-  raw.scenes.slice(0, 4).forEach(sc => {
+  raw.scenes.slice(0, 5).forEach(sc => {
     const lines = [];
     (Array.isArray(sc?.lines) ? sc.lines : []).slice(0, 24).forEach(l => {
       const text = cleanLine(l?.text);
       if (!text) return;
       let ch = resolve(l?.who);
       if (!ch) { ch = makeCharacter(`${"man"}${chars.length + 1}`, "man", chars.length); chars.push(ch); byId.set(ch.id, ch); }
-      lines.push({ who: ch.id, text, emotion: EMOTIONS.includes(l?.emotion) ? l.emotion : "neutral", show: l?.show === "app" ? "app" : "none" });
+      lines.push({ who: ch.id, text, emotion: EMOTIONS.includes(l?.emotion) ? l.emotion : "neutral", show: l?.show === "app" ? "app" : "none", action: ACTIONS.includes(l?.action) ? l.action : "none" });
     });
-    if (lines.length) scenes.push({ setting: SETTINGS.includes(sc?.setting) ? sc.setting : "room", lines });
+    if (lines.length) scenes.push({ setting: SETTINGS.includes(sc?.setting) ? sc.setting : "room", mood: MOODS.includes(sc?.mood) ? sc.mood : "", camera: CAMERAS.includes(sc?.camera) ? sc.camera : "", lines });
   });
   const total = scenes.reduce((n, s) => n + s.lines.length, 0);
   if (total < 2 || !chars.length) return null;
@@ -117,7 +119,10 @@ export function buildLocalStory(desc) {
     emotion: i === 0 ? "worried" : i === sentences.length - 1 ? "happy" : "neutral",
     show: app && s.includes(app) ? "app" : "none"
   }));
-  return normalizeStory({ title: "", appName: app, cta: "", characters, scenes: [{ setting: "room", lines }] });
+  const low = text.toLowerCase();
+  const setting = /(پارک|باغ|park|garden)/.test(low) ? "park" : /(کافه|قهوه|رستوران|cafe|coffee)/.test(low) ? "cafe" : /(خیابان|کوچه|شهر|street|city)/.test(low) ? "street" : /(مرکز خرید|فروشگاه|بازار|mall|shop)/.test(low) ? "mall" : /(دفتر|شرکت|office|work)/.test(low) ? "office" : "room";
+  const mood = /(شب|night)/.test(low) ? "night" : /(غروب|sunset)/.test(low) ? "sunset" : /(نئون|neon)/.test(low) ? "neon" : "";
+  return normalizeStory({ title: "", appName: app, cta: "", characters, scenes: [{ setting, mood, lines }] });
 }
 
 // ------------------------------------------------------------- audio + timeline
@@ -138,22 +143,25 @@ export function buildTimeline(story, durationsMs) {
 
 export function computeEnvelope(buffer, rate = 1) {
   const data = buffer.getChannelData(0), hopSamples = Math.max(1, Math.round(buffer.sampleRate * 0.03));
-  const n = Math.ceil(data.length / hopSamples), env = new Float32Array(n);
+  const n = Math.ceil(data.length / hopSamples), env = new Float32Array(n), vis = new Float32Array(n);
   let peak = 1e-6;
   for (let i = 0; i < n; i++) {
-    let sum = 0, c = 0;
-    for (let j = i * hopSamples; j < Math.min(data.length, (i + 1) * hopSamples); j += 2) { sum += data[j] * data[j]; c++; }
+    let sum = 0, c = 0, zc = 0;
+    for (let j = i * hopSamples; j < Math.min(data.length, (i + 1) * hopSamples); j += 2) { sum += data[j] * data[j]; if (j >= 2 && data[j] * data[j - 2] < 0) zc++; c++; }
     env[i] = Math.sqrt(sum / Math.max(1, c)); if (env[i] > peak) peak = env[i];
+    vis[i] = clamp((zc / Math.max(1, c) - 0.03) / 0.25); // high zero-crossing rate = "ee / s" (wide), low = "oo / aa" (round)
   }
   for (let i = 0; i < n; i++) env[i] = clamp(env[i] / (peak * 0.7));
-  return { hop: 0.03 / rate, env };
+  for (let i = 1; i < n; i++) vis[i] = vis[i - 1] * 0.5 + vis[i] * 0.5;
+  return { hop: 0.03 / rate, env, vis };
 }
-function ampAt(e, tSec) {
+export function ampAt(e, tSec) {
   if (!e || tSec < 0) return 0;
   const f = tSec / e.hop, i = Math.floor(f);
   if (i >= e.env.length) return 0;
   return lerp(e.env[i], e.env[Math.min(e.env.length - 1, i + 1)], f - i);
 }
+export function visAt(e, tSec) { if (!e?.vis || tSec < 0) return 0.5; const i = Math.min(e.vis.length - 1, Math.floor(tSec / e.hop)); return e.vis[i] ?? 0.5; }
 
 // ------------------------------------------------------------------ characters
 const TYPE_DEF = {
@@ -167,7 +175,7 @@ const TYPE_DEF = {
 function limb(ctx, x1, y1, x2, y2, w, color) { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
 
 function drawCharacter(ctx, ch, st) {
-  const T0 = TYPE_DEF[ch.type], T = ch.sk && ch.sk !== 1 ? { ...T0, s: T0.s * ch.sk } : T0, R = T.R, t = st.t;
+  const T = TYPE_DEF[ch.type], R = T.R, t = st.t;
   const k = st.cs * T.s;
   const topY = -T.lh - T.th, hy = topY - 10 - R;
   const style = st.hijab && (ch.type === "woman" || ch.type === "girl") ? "scarf" : ch.type === "woman" ? "long" : ch.hairStyle;
@@ -392,9 +400,17 @@ export function createStoryRenderer(cfg) {
     return { ...sc, si, lines, slots, wins };
   });
   const brand = isHex(brandColor) ? brandColor : "#7c5cff";
-  const style3d = cfg.style === "3d";
+  // Real 3D (Three.js / WebGL). If WebGL is unavailable the old canvas engine below is used instead.
+  let gl3 = null;
+  if (cfg.use3d !== false) {
+    try { gl3 = createThreeStage({ story, tl, W, H, hijab, mood: cfg.mood || "auto", camera: cfg.camera || "auto", quality: cfg.quality || "hd", sample: (i, t) => ({ amp: ampAt(envs[i], t), vis: visAt(envs[i], t) }) }); }
+    catch (e) { console.warn("Three.js stage failed, using 2D engine:", e); gl3 = null; }
+  }
+  const drawS = (ctx, sc, ms) => {
+    if (gl3) { try { return drawScene3(ctx, sc, ms); } catch (e) { console.warn("3D frame failed, switching to 2D engine:", e); try { gl3.dispose(); } catch (_) {} gl3 = null; } }
+    return drawScene(ctx, sc, ms);
+  };
 
-  let setCv = null;
   function drawScene(ctx, sc, ms) {
     const t = ms / 1000;
     const cur = sc.lines.find(l => ms >= l.start && ms < l.end);
@@ -403,18 +419,10 @@ export function createStoryRenderer(cfg) {
     // gentle push toward the speaker
     const ramp = cur ? easeInOut(Math.min((ms - cur.start) / 500, (cur.end - ms) / 300 + 0.001, 1)) : 0;
     const z = 1 + 0.05 * ramp, ox = lerp(W / 2, spkSlot ? spkSlot.x : W / 2, 0.6 * ramp);
-    const yaw = style3d ? Math.sin(t * 0.4) * 0.03 + 0.012 * ramp * (spkSlot && spkSlot.x < W / 2 ? -1 : 1) : 0;
-    ctx.translate(ox, H * 0.62); ctx.scale(z, z); ctx.translate(-ox, -H * 0.62);
-    let cam = null;
-    if (style3d) {
-      try {
-        cam = makeCamera(W, H, groundY, yaw * 5 + Math.sin(t * 0.3) * 0.05, 0.1 + 0.02 * Math.sin(t * 0.2), 560 * (1 - 0.07 * ramp));
-        const cw = Math.max(2, Math.round(ctx.canvas.width / 2)), chh = Math.max(2, Math.round(ctx.canvas.height / 2));
-        if (!setCv || setCv.width !== cw) { setCv = document.createElement("canvas"); setCv.width = cw; setCv.height = chh; }
-        const o = setCv.getContext("2d"); o.setTransform(cw / W, 0, 0, chh / H, 0, 0); drawSet3D(o, cam, sc.setting, t, W, H);
-        ctx.drawImage(setCv, 0, 0, W, H);
-      } catch (e) { cam = null; drawBackground(ctx, sc.setting, t, W, H); }
-    } else drawBackground(ctx, sc.setting, t, W, H);
+    const yaw = Math.sin(t * 0.4) * 0.03 + 0.012 * ramp * (spkSlot && spkSlot.x < W / 2 ? -1 : 1), dz = 1 + 0.025 * Math.sin(t * 0.25);
+    ctx.translate(ox, H * 0.62); ctx.scale(z * dz, z * dz); ctx.transform(1, 0, yaw, 1, -yaw * H * 0.1, 0); ctx.translate(-ox, -H * 0.62);
+    const cam = makeCamera(W, H, groundY, yaw * 5 + Math.sin(t * 0.3) * 0.05, 0.1 + 0.02 * Math.sin(t * 0.2), 560 * (1 - 0.07 * ramp));
+    try { drawSet3D(ctx, cam, sc.setting, t, W, H); } catch (e) { drawBackground(ctx, sc.setting, t, W, H); floor3d(ctx, t); }
 
     // app showcase
     const win = sc.wins.find(w => ms >= w.start && ms <= w.end);
@@ -431,15 +439,14 @@ export function createStoryRenderer(cfg) {
       const lastLine = [...sc.lines].reverse().find(l => l.who === slot.id && l.start <= ms);
       const other = spkSlot && !speaking ? spkSlot : sc.slots.find(s => s.id !== slot.id);
       const look = other ? Math.sign(other.x - slot.x) * (rtl ? 1 : 1) : 0;
-      const di = sc.slots.indexOf(slot), dep = sc.slots.length > 1 ? di / (sc.slots.length - 1) : 0.5;
-      const yy0 = cam ? groundY + (dep - 0.5) * 34 * u : groundY, dsc = cam ? 0.95 + dep * 0.1 : 1;
-      const mk = (xx, yy) => ({
-        x: xx, y: yy, cs: cs * slot.scale * dsc, t, walk: e < 1, speaking, amp, hijab, look,
+      const di = sc.slots.indexOf(slot), dep = sc.slots.length > 1 ? di / (sc.slots.length - 1) : 0.5, yy0 = groundY + (dep - 0.5) * 34 * u, dsc = 0.95 + dep * 0.1, px = -yaw * W * 0.35;
+      if (speaking) spot(ctx, x + px, yy0, cs * slot.scale * dsc, t);
+      const mk = (yy) => ({
+        x: x + px, y: yy, cs: cs * slot.scale * dsc, t, walk: e < 1, speaking, amp, hijab, look,
         emotion: lastLine ? lastLine.emotion : "neutral", gestureSide: other && other.x < slot.x ? -1 : 1,
         pointUp: speaking && cur.show === "app" && amp > 0.1 && Math.sin(t * 2) > 0.8
       });
-      if (cam) { try { heights[slot.id] = drawChar3D(ctx, cam, ch, { ...mk(x, yy0), z: (dep - 0.5) * 50 }, groundY); return; } catch (er) { /* fall back to 2D */ } }
-      heights[slot.id] = drawCharacter(ctx, ch, mk(x, yy0));
+      try { heights[slot.id] = drawChar3D(ctx, cam, ch, { ...mk(yy0), x, z: (dep - 0.5) * 50 }, groundY); } catch (e) { heights[slot.id] = draw3D(ctx, ch, mk(yy0), yy0, slot); }
     });
 
     // emotion emoji above the speaker
@@ -448,6 +455,18 @@ export function createStoryRenderer(cfg) {
       if (lt < 1.6) { ctx.save(); ctx.globalAlpha = clamp(lt / 0.2) * clamp((1.6 - lt) / 0.4); ctx.font = `${Math.round(110 * u)}px ${EMOJI_FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.translate(spkSlot.x + 70 * u, groundY - heights[cur.who] * 0.98 - lt * 30 * u); ctx.rotate(Math.sin(lt * 6) * 0.1); ctx.fillText(EMO_EMOJI[cur.emotion], 0, 0); ctx.restore(); }
     }
     ctx.restore();
+  }
+
+  function drawScene3(ctx, sc, ms) {
+    const t = ms / 1000;
+    gl3.draw(ctx, sc.si, ms);
+    const cur = sc.lines.find(l => ms >= l.start && ms < l.end);
+    const win = sc.wins.find(w => ms >= w.start && ms <= w.end);
+    if (win) { const p = easeBack((ms - win.start) / 600) * clamp((win.end - ms) / 400); if (p > 0.01) drawPhone(ctx, W / 2, H * (W > H ? 0.34 : 0.25), H * (W > H ? 0.5 : 0.32), t, story.appName, brand, p); }
+    if (cur && EMO_EMOJI[cur.emotion]) {
+      const hd = gl3.heads.get(cur.who), lt = (ms - cur.start) / 1000;
+      if (hd && lt < 1.6) { ctx.save(); ctx.globalAlpha = clamp(lt / 0.2) * clamp((1.6 - lt) / 0.4); ctx.font = `${Math.round(100 * u)}px ${EMOJI_FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.translate(clamp(hd.x + 60 * u, 80 * u, W - 80 * u), Math.max(90 * u, hd.y - lt * 30 * u)); ctx.rotate(Math.sin(lt * 6) * 0.1); ctx.fillText(EMO_EMOJI[cur.emotion], 0, 0); ctx.restore(); }
+    }
   }
 
   function drawEnd(ctx, ms) {
@@ -481,16 +500,56 @@ export function createStoryRenderer(cfg) {
 
   function drawBase(ctx, ms) {
     if (ms >= tl.endCard.start - 450) {
-      if (ms < tl.endCard.start) { drawScene(ctx, scenes[scenes.length - 1], ms); }
+      if (ms < tl.endCard.start) { drawS(ctx, scenes[scenes.length - 1], ms); }
       else { drawEnd(ctx, ms); return; }
       // cross-fade into the end card
       const f = clamp((ms - (tl.endCard.start - 450)) / 450); ctx.fillStyle = rgba("#0b0d1c", f); ctx.fillRect(0, 0, W, H); return;
     }
     const si = sceneIndexAt(ms), sc = scenes[si];
     if (si > 0 && ms - sc.start < 450) {
-      drawScene(ctx, scenes[si - 1], ms);
-      ctx.save(); ctx.globalAlpha = easeInOut((ms - sc.start) / 450); drawScene(ctx, sc, ms); ctx.restore();
-    } else drawScene(ctx, sc, ms);
+      drawS(ctx, scenes[si - 1], ms);
+      ctx.save(); ctx.globalAlpha = easeInOut((ms - sc.start) / 450); drawS(ctx, sc, ms); ctx.restore();
+    } else drawS(ctx, sc, ms);
+  }
+  // ---- volumetric characters: draw to an offscreen layer, light it (key light left, cool fill right, rim), turn slightly, mirror on the floor
+  let ocv = null;
+  function draw3D(ctx, ch, st, yy0, slot) {
+    const cw = ctx.canvas.width, chh = ctx.canvas.height, kx = cw / W, ky = chh / H;
+    if (!ocv || ocv.width !== cw || ocv.height !== chh) { ocv = document.createElement("canvas"); ocv.width = cw; ocv.height = chh; }
+    const o = ocv.getContext("2d"); o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, cw, chh); o.setTransform(kx, 0, 0, ky, 0, 0);
+    const hgt = drawCharacter(o, ch, st);
+    const hw = 300 * st.cs, bx = Math.max(0, st.x - hw), bw = Math.min(W, st.x + hw) - bx, by = Math.max(0, yy0 - 560 * st.cs), bh = Math.min(H, yy0 + 40 * u) - by;
+    if (bw > 4 && bh > 4) {
+      o.globalCompositeOperation = "source-atop";
+      const gx = o.createLinearGradient(st.x - hw * 0.5, 0, st.x + hw * 0.5, 0);
+      gx.addColorStop(0, "rgba(255,244,214,.30)"); gx.addColorStop(0.5, "rgba(255,255,255,0)"); gx.addColorStop(1, "rgba(14,10,60,.45)");
+      o.fillStyle = gx; o.fillRect(bx, by, bw, bh);
+      const gy = o.createLinearGradient(0, by, 0, yy0); gy.addColorStop(0, "rgba(255,255,255,.06)"); gy.addColorStop(1, "rgba(10,8,40,.22)");
+      o.fillStyle = gy; o.fillRect(bx, by, bw, bh);
+      o.globalCompositeOperation = "source-over";
+      const turn = Math.sin(st.t * 0.5 + ch.ph) * 0.035, sxs = 1 - Math.abs(turn) * 1.2;
+      const src = [bx * kx, by * ky, bw * kx, bh * ky];
+      ctx.save(); ctx.translate(st.x, yy0); ctx.transform(sxs, turn, 0, 1, 0, 0); ctx.translate(-st.x, -yy0);
+      ctx.drawImage(ocv, ...src, bx, by, bw, bh); ctx.restore();
+      ctx.save(); ctx.beginPath(); ctx.rect(0, yy0 + 2, W, H); ctx.clip(); ctx.translate(0, 2 * yy0); ctx.scale(1, -1); ctx.globalAlpha = 0.14;
+      ctx.drawImage(ocv, ...src, bx, by, bw, bh); ctx.restore();
+    }
+    return hgt;
+  }
+  // ---- pseudo-3D: perspective floor, light pool, reflections
+  function floor3d(ctx, t) {
+    const hy = groundY - 26 * u, ey = H * 1.25;
+    const g = ctx.createLinearGradient(0, hy, 0, H); g.addColorStop(0, "rgba(18,20,44,0)"); g.addColorStop(0.15, "rgba(22,24,52,.5)"); g.addColorStop(1, "rgba(8,9,22,.88)");
+    ctx.fillStyle = g; ctx.fillRect(-W * 0.3, hy, W * 1.6, ey - hy);
+    ctx.lineWidth = 2 * u; ctx.strokeStyle = "rgba(160,140,255,.15)";
+    for (let i = -16; i <= 16; i++) { ctx.beginPath(); ctx.moveTo(W / 2 + i * W * 0.03, hy); ctx.lineTo(W / 2 + i * W * 0.17, ey); ctx.stroke(); }
+    for (let k = 0; k < 10; k++) { const p = (k + ((t * 0.3) % 1)) / 10, y = hy + Math.pow(p, 2.2) * (ey - hy); ctx.globalAlpha = 0.06 + p * 0.22; ctx.beginPath(); ctx.moveTo(-W * 0.3, y); ctx.lineTo(W * 1.3, y); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
+  function spot(ctx, x, y, k, t) {
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.26); ctx.globalCompositeOperation = "screen";
+    const r = 260 * k * (1 + 0.04 * Math.sin(t * 3)), g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    g.addColorStop(0, "rgba(190,170,255,.42)"); g.addColorStop(1, "rgba(190,170,255,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill(); ctx.restore();
   }
   // ---- cinematic layer: light rays, dust, grade, vignette, scene title, speaker name tag
   const SET_LABEL = { room: "خانه", street: "خیابان", park: "پارک", cafe: "کافه", office: "دفتر", mall: "مرکز خرید" };
@@ -500,35 +559,32 @@ export function createStoryRenderer(cfg) {
     const w = ctx.measureText(text).width + fs * 1.6, h = fs * 2;
     ctx.save(); ctx.globalAlpha = a; ctx.translate(cx, cy + (1 - a) * fs);
     const g = ctx.createLinearGradient(-w / 2, 0, w / 2, 0); g.addColorStop(0, c1); g.addColorStop(1, c2);
-    rrect(ctx, -w / 2, -h / 2, w, h, h / 2); ctx.fillStyle = g; ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.stroke();
+    ctx.shadowColor = "rgba(0,0,0,.4)"; ctx.shadowBlur = fs * 0.8; rrect(ctx, -w / 2, -h / 2, w, h, h / 2); ctx.fillStyle = g; ctx.fill();
+    ctx.shadowBlur = 0; ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, 0, fs * 0.06); ctx.restore();
-  }
-  let ovN = null, ovE = null;
-  function bakeOverlay(ctx, end) {
-    const c = document.createElement("canvas"); c.width = ctx.canvas.width; c.height = ctx.canvas.height;
-    const o = c.getContext("2d"); o.setTransform(c.width / W, 0, 0, c.height / H, 0, 0);
-    if (!end) {
-      o.fillStyle = "rgba(255,236,190,.07)";
-      for (let i = 0; i < 3; i++) { o.beginPath(); o.moveTo(W * (0.05 + i * 0.16), 0); o.lineTo(W * (0.2 + i * 0.16), 0); o.lineTo(W * (0.62 + i * 0.16), H * 0.8); o.lineTo(W * (0.38 + i * 0.16), H * 0.8); o.closePath(); o.fill(); }
-      const cg = o.createLinearGradient(0, 0, 0, H); cg.addColorStop(0, "rgba(255,170,90,.08)"); cg.addColorStop(1, "rgba(60,70,160,.12)"); o.fillStyle = cg; o.fillRect(0, 0, W, H);
-    }
-    const v = o.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.38, W / 2, H * 0.5, Math.max(W, H) * 0.78);
-    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, end ? "rgba(0,0,0,.3)" : "rgba(0,0,0,.4)"); o.fillStyle = v; o.fillRect(0, 0, W, H);
-    return c;
   }
   function overlay(ctx, ms) {
     const t = ms / 1000, end = ms >= tl.endCard.start;
-    if (!ovN || ovN.width !== ctx.canvas.width) { ovN = bakeOverlay(ctx, false); ovE = bakeOverlay(ctx, true); }
-    ctx.drawImage(end ? ovE : ovN, 0, 0, W, H);
-    if (end) return;
-    ctx.save(); ctx.fillStyle = "rgba(255,244,214,.5)";
-    for (let i = 0; i < 20; i++) { const d = dust[i], x = ((d.x + Math.sin(t * 0.4 + d.p) * 0.03) % 1 + 1) % 1 * W, y = (((d.y - t * d.v) % 1) + 1) % 1 * H; ctx.globalAlpha = 0.15 + 0.3 * Math.pow(Math.sin(t * 1.5 + d.p), 2); ctx.beginPath(); ctx.arc(x, y, d.s * u, 0, TAU); ctx.fill(); }
+    ctx.save();
+    if (!end && !gl3) {
+      ctx.globalCompositeOperation = "screen";
+      const g = ctx.createLinearGradient(0, 0, W * 0.7, H * 0.6); g.addColorStop(0, "rgba(255,236,190,.20)"); g.addColorStop(1, "rgba(255,236,190,0)"); ctx.fillStyle = g;
+      for (let i = 0; i < 3; i++) { const sh = Math.sin(t * 0.5 + i * 2) * 0.04; ctx.beginPath(); ctx.moveTo(W * (0.05 + i * 0.16 + sh), 0); ctx.lineTo(W * (0.2 + i * 0.16 + sh), 0); ctx.lineTo(W * (0.62 + i * 0.16 + sh), H * 0.8); ctx.lineTo(W * (0.38 + i * 0.16 + sh), H * 0.8); ctx.closePath(); ctx.fill(); }
+      ctx.fillStyle = "rgba(255,244,214,.9)";
+      dust.forEach(d => { const x = ((d.x + Math.sin(t * 0.4 + d.p) * 0.03) % 1 + 1) % 1 * W, y = (((d.y - t * d.v) % 1) + 1) % 1 * H; ctx.globalAlpha = 0.15 + 0.3 * Math.pow(Math.sin(t * 1.5 + d.p), 2); ctx.beginPath(); ctx.arc(x, y, d.s * u, 0, TAU); ctx.fill(); });
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      const cg = ctx.createLinearGradient(0, 0, 0, H); cg.addColorStop(0, "rgba(255,170,90,.10)"); cg.addColorStop(1, "rgba(60,70,160,.16)"); ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H);
+    }
+    const v = ctx.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.75);
+    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, end ? "rgba(0,0,0,.35)" : gl3 ? "rgba(0,0,0,.32)" : "rgba(0,0,0,.5)"); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+    if (!end) {
+      const sc = scenes[sceneIndexAt(ms)];
+      const cur = sc.lines.find(l => ms >= l.start && ms < l.end), ch = cur && chars.get(cur.who), slot = cur && sc.slots.find(s => s.id === cur.who);
+      const hd3 = gl3 && cur ? gl3.heads.get(cur.who) : null;
+      if (ch && slot) pill(ctx, clamp(hd3 ? hd3.footX : slot.x, W * 0.18, W * 0.82), hd3 ? Math.min(H * 0.93, hd3.footY + 70 * u) : groundY + 78 * u, ch.name, 34 * u, clamp((ms - cur.start) / 250) * clamp((cur.end - ms) / 250 + 0.4), "#ffffff22", "#ffffff44");
+    }
     ctx.restore();
-    const sc = scenes[sceneIndexAt(ms)], st = ms - sc.start;
-    if (st < 1600) pill(ctx, W / 2, H * 0.1, `${scenes.length > 1 ? "صحنه " + (sc.si + 1) + " · " : ""}${SET_LABEL[sc.setting] || ""}`, 40 * u, clamp(st / 350) * clamp((1600 - st) / 400));
-    const cur = sc.lines.find(l => ms >= l.start && ms < l.end), ch = cur && chars.get(cur.who), slot = cur && sc.slots.find(s => s.id === cur.who);
-    if (ch && slot) pill(ctx, clamp(slot.x, W * 0.18, W * 0.82), groundY + 78 * u, ch.name, 34 * u, clamp((ms - cur.start) / 250) * clamp((cur.end - ms) / 250 + 0.4), "#ffffff22", "#ffffff44");
   }
   function draw(ctx, ms) { drawBase(ctx, ms); overlay(ctx, ms); }
-  return { draw, scenes };
+  return { draw, scenes, is3d: !!gl3, dispose() { try { gl3?.dispose(); } catch (_) {} gl3 = null; } };
 }
