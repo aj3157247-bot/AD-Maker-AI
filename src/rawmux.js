@@ -11,7 +11,7 @@ function* boxes(v, start, end) {
     let size = u32(v, p); const type = fourcc(v, p + 4); let head = 8;
     if (size === 1) { size = Number(v.getBigUint64(p + 8)); head = 16; } else if (size === 0) size = end - p;
     if (size < head || p + size > end) return;
-    yield { type, body: p + head, end: p + size };
+    yield { type, start: p, body: p + head, end: p + size };
     p += size;
   }
 }
@@ -34,7 +34,7 @@ export function parseMp4Video(buf) {
     if (kind === "avc1" || kind === "avc3") { codec = "avc"; cfgType = "avcC"; } else if (kind === "hvc1" || kind === "hev1") { codec = "hevc"; cfgType = "hvcC"; } else throw new Error("unsupported codec " + kind);
     const width = u16(v, entry.body + 24), height = u16(v, entry.body + 26);
     const cfg = [...boxes(v, entry.body + 78, entry.end)].find(b => b.type === cfgType); if (!cfg) throw new Error("no codec config");
-    const description = new Uint8Array(buf.slice(cfg.body, cfg.end));
+    const description = new Uint8Array(buf.slice(cfg.body, cfg.end)), stsdBytes = new Uint8Array(buf.slice(stsd.start, stsd.end));
     const hx = n => n.toString(16).padStart(2, "0");
     const codecString = codec === "avc" ? `avc1.${hx(description[1])}${hx(description[2])}${hx(description[3])}` : "hvc1.1.6.L93.B0";
     // rotation from tkhd matrix
@@ -59,29 +59,74 @@ export function parseMp4Video(buf) {
     if (stss) { key.fill(false); const nK = u32(v, stss.body + 4); for (let i = 0; i < nK; i++) key[u32(v, stss.body + 8 + i * 4) - 1] = true; }
     const samples = []; for (let i = 0; i < nS; i++) samples.push({ off: off[i], size: sizes[i], dts: dts[i], cts: cts[i], dur: dur[i], key: key[i] });
     if (!samples.length || samples.some(x => x.off === undefined || x.off + x.size > buf.byteLength)) throw new Error("bad sample table");
-    return { codec, codecString, description, width, height, rotation, samples, timescale };
+    return { codec, codecString, description, stsdBytes, width, height, rotation, samples, timescale };
   }
   throw new Error("no video track");
+}
+
+// ---------------- dependency-free MP4 writer (video track copied verbatim + one AAC track) ----------------
+const TE = new TextEncoder();
+const cat = arrs => { let n = 0; for (const a of arrs) n += a.length; const o = new Uint8Array(n); let p = 0; for (const a of arrs) { o.set(a, p); p += a.length; } return o; };
+const be32 = n => new Uint8Array([(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255]);
+const be16 = n => new Uint8Array([(n >>> 8) & 255, n & 255]);
+const zeros = n => new Uint8Array(n);
+const box = (type, ...p) => { const body = cat(p); return cat([be32(body.length + 8), TE.encode(type), body]); };
+const full = (type, ver, flags, ...p) => box(type, new Uint8Array([ver, (flags >> 16) & 255, (flags >> 8) & 255, flags & 255]), ...p);
+const runs = (arr, eq = (a, b) => a === b) => { const out = []; for (const v of arr) { const l = out[out.length - 1]; if (l && eq(l[1], v)) l[0]++; else out.push([1, v]); } return out; };
+const matrixFor = rot => { const o = 0x10000, m = { 0: [o, 0, 0, o], 90: [0, o, -o, 0], 180: [-o, 0, 0, -o], 270: [0, -o, o, 0] }[rot] || [o, 0, 0, o]; return cat([be32(m[0] >>> 0), be32(m[1] >>> 0), be32(0), be32(m[2] >>> 0), be32(m[3] >>> 0), be32(0), be32(0), be32(0), be32(0x40000000)]); };
+const IDENT = matrixFor(0);
+
+function trakBox({ id, kind, durMovie, tsMedia, durMedia, w, h, rot, stbl }) {
+  const tkhd = full("tkhd", 0, 3, be32(0), be32(0), be32(id), be32(0), be32(durMovie), zeros(8), be16(0), be16(0), be16(kind === "soun" ? 0x0100 : 0), be16(0), kind === "soun" ? IDENT : matrixFor(rot), be32(Math.round(w * 65536)), be32(Math.round(h * 65536)));
+  const mdhd = full("mdhd", 0, 0, be32(0), be32(0), be32(tsMedia), be32(durMedia), be16(0x55c4), be16(0));
+  const hdlr = full("hdlr", 0, 0, be32(0), TE.encode(kind), zeros(12), TE.encode(kind === "vide" ? "VideoHandler\0" : "SoundHandler\0"));
+  const hd = kind === "vide" ? full("vmhd", 0, 1, zeros(8)) : full("smhd", 0, 0, zeros(4));
+  const dinf = box("dinf", full("dref", 0, 0, be32(1), full("url ", 0, 1)));
+  return box("trak", tkhd, box("mdia", mdhd, hdlr, box("minf", hd, dinf, stbl)));
+}
+function descr(tag, ...p) { const b = cat(p); return cat([new Uint8Array([tag, b.length]), b]); }
+function mp4aEntry(sampleRate, channels, asc) {
+  const esds = full("esds", 0, 0, descr(0x03, be16(1), new Uint8Array([0]), descr(0x04, new Uint8Array([0x40, 0x15]), zeros(3), be32(0), be32(0), descr(0x05, asc)), descr(0x06, new Uint8Array([2]))));
+  return box("mp4a", zeros(6), be16(1), zeros(8), be16(channels), be16(16), be16(0), be16(0), be32(Math.min(sampleRate, 65535) * 65536), esds);
+}
+
+/** video: output of parseMp4Video; audio: { sampleRate, channels, asc, frames:[{data, dur}] } (dur in sample-rate units) */
+export function buildMp4(video, audio) {
+  const cmin = video.samples.reduce((m, s) => Math.min(m, s.cts), Infinity), vs = video.samples;
+  const vDur = vs.reduce((a, s) => a + s.dur, 0), aDur = audio.frames.reduce((a, f) => a + f.dur, 0);
+  const movieMs = Math.round(Math.max(vDur / video.timescale, aDur / audio.sampleRate) * 1000), toMovie = (d, ts) => Math.round(d / ts * 1000);
+  const vBytes = vs.reduce((a, s) => a + s.size, 0), aBytes = audio.frames.reduce((a, f) => a + f.data.length, 0);
+  if (vBytes + aBytes > 0xFFFFFF00) throw new Error("file too large for 32-bit mp4");
+  const ctsList = vs.map(s => s.cts - cmin), anyCts = ctsList.some(x => x !== 0), allKey = vs.every(s => s.key);
+  const build = (vOff, aOff) => {
+    const vStbl = box("stbl", video.stsdBytes, full("stts", 0, 0, be32(runs(vs.map(s => s.dur)).length), ...runs(vs.map(s => s.dur)).map(r => cat([be32(r[0]), be32(r[1])]))),
+      ...(anyCts ? [full("ctts", 0, 0, be32(runs(ctsList).length), ...runs(ctsList).map(r => cat([be32(r[0]), be32(r[1])])))] : []),
+      ...(allKey ? [] : [full("stss", 0, 0, be32(vs.filter(s => s.key).length), ...vs.map((s, i) => s.key ? be32(i + 1) : null).filter(Boolean))]),
+      full("stsc", 0, 0, be32(1), be32(1), be32(vs.length), be32(1)), full("stsz", 0, 0, be32(0), be32(vs.length), ...vs.map(s => be32(s.size))), full("stco", 0, 0, be32(1), be32(vOff)));
+    const aStbl = box("stbl", full("stsd", 0, 0, be32(1), mp4aEntry(audio.sampleRate, audio.channels, audio.asc)), full("stts", 0, 0, be32(runs(audio.frames.map(f => f.dur)).length), ...runs(audio.frames.map(f => f.dur)).map(r => cat([be32(r[0]), be32(r[1])]))),
+      full("stsc", 0, 0, be32(1), be32(1), be32(audio.frames.length), be32(1)), full("stsz", 0, 0, be32(0), be32(audio.frames.length), ...audio.frames.map(f => be32(f.data.length))), full("stco", 0, 0, be32(1), be32(aOff)));
+    const dispW = video.rotation === 90 || video.rotation === 270 ? video.height : video.width, dispH = video.rotation === 90 || video.rotation === 270 ? video.width : video.height;
+    const mvhd = full("mvhd", 0, 0, be32(0), be32(0), be32(1000), be32(movieMs), be32(0x10000), be16(0x0100), be16(0), zeros(8), IDENT, zeros(24), be32(3));
+    return box("moov", mvhd,
+      trakBox({ id: 1, kind: "vide", durMovie: toMovie(vDur, video.timescale), tsMedia: video.timescale, durMedia: vDur, w: dispW, h: dispH, rot: video.rotation, stbl: vStbl }),
+      trakBox({ id: 2, kind: "soun", durMovie: toMovie(aDur, audio.sampleRate), tsMedia: audio.sampleRate, durMedia: aDur, w: 0, h: 0, rot: 0, stbl: aStbl }));
+  };
+  const ftyp = box("ftyp", TE.encode("isom"), be32(512), TE.encode("isom"), TE.encode("iso2"), TE.encode("avc1"), TE.encode("mp41"));
+  const moovSize = build(0, 0).length, mdatStart = ftyp.length + moovSize + 8;
+  const moov = build(mdatStart, mdatStart + vBytes);
+  return { head: cat([ftyp, moov, be32(8 + vBytes + aBytes), TE.encode("mdat")]), vBytes, aBytes };
 }
 
 /** file: the original video File. voiceBuf: decoded narration AudioBuffer. Returns an MP4 Blob (video untouched). */
 export async function remuxVideoWithVoice(file, voiceBuf, totalSec, onProgress, musicBuf = null) {
   if (!canEncodeOffline()) throw new Error("WebCodecs audio encoder missing");
   const buf = await file.arrayBuffer(), vid = parseMp4Video(buf), bytes = new Uint8Array(buf);
-  const { Muxer, ArrayBufferTarget } = await import("mp4-muxer");
   const audio = await mixForExport(voiceBuf, musicBuf, totalSec);
   const sampleRate = audio.sampleRate, channels = Math.min(2, audio.numberOfChannels);
-  const acfg = await pickAudioConfig(sampleRate, channels); if (!acfg) throw new Error("No AAC/Opus encoder");
-  const vopts = { codec: vid.codec, width: vid.width, height: vid.height }; if (vid.rotation) vopts.rotation = vid.rotation;
-  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: vopts, audio: { codec: acfg.mux, numberOfChannels: channels, sampleRate }, fastStart: "in-memory" });
-  const us = x => Math.round(x / vid.timescale * 1e6), cmin = vid.samples.reduce((m, s) => Math.min(m, s.cts), Infinity), d0 = vid.samples[0].dts; // dts and pts both start at 0
-  vid.samples.forEach((s, i) => {
-    const meta = i === 0 ? { decoderConfig: { codec: vid.codecString, codedWidth: vid.width, codedHeight: vid.height, description: vid.description } } : undefined;
-    muxer.addVideoChunkRaw(bytes.subarray(s.off, s.off + s.size), s.key ? "key" : "delta", us(s.dts - d0) + us(s.cts - cmin), us(s.dur), meta, us(s.cts - cmin));
-    if (i % 400 === 0) onProgress?.(i / vid.samples.length * 0.6);
-  });
-  let failure = null;
-  const aenc = new AudioEncoder({ output: (c, m) => { try { muxer.addAudioChunk(c, m); } catch (e) { failure = e; } }, error: e => { failure = e; } });
+  const acfg = await pickAudioConfig(sampleRate, channels); if (!acfg || acfg.mux !== "aac") throw new Error("AAC encoder not available on this device");
+  onProgress?.(0.2);
+  const frames = []; let asc = null, failure = null;
+  const aenc = new AudioEncoder({ output: (c, m) => { try { if (m?.decoderConfig?.description) asc = new Uint8Array(m.decoderConfig.description instanceof ArrayBuffer ? m.decoderConfig.description : m.decoderConfig.description.buffer.slice(m.decoderConfig.description.byteOffset, m.decoderConfig.description.byteOffset + m.decoderConfig.description.byteLength)); const d = new Uint8Array(c.byteLength); c.copyTo(d); frames.push({ data: d, dur: Math.round((c.duration || 23220) * sampleRate / 1e6) || 1024 }); } catch (e) { failure = e; } }, error: e => { failure = e; } });
   aenc.configure(acfg.cfg);
   const L = audio.getChannelData(0), R = channels > 1 ? audio.getChannelData(1) : L, BLOCK = 4096;
   for (let pos = 0; pos < audio.length; pos += BLOCK) {
@@ -93,8 +138,13 @@ export async function remuxVideoWithVoice(file, voiceBuf, totalSec, onProgress, 
   }
   await aenc.flush(); try { aenc.close(); } catch (_) {}
   if (failure) throw failure;
-  muxer.finalize(); onProgress?.(1);
-  const blob = new Blob([muxer.target.buffer], { type: "video/mp4" });
+  if (!asc || !frames.length) throw new Error("audio encoder returned no data");
+  onProgress?.(0.7);
+  const { head, vBytes } = buildMp4(vid, { sampleRate, channels, asc, frames });
+  const parts = [head], vdata = new Uint8Array(vBytes); let p = 0;
+  for (const s of vid.samples) { vdata.set(bytes.subarray(s.off, s.off + s.size), p); p += s.size; }
+  parts.push(vdata); for (const f of frames) parts.push(f.data);
+  const blob = new Blob(parts, { type: "video/mp4" }); onProgress?.(1);
   // safety net: the browser must be able to open the result, otherwise the caller falls back to another method
   const url = URL.createObjectURL(blob), v = document.createElement("video"); v.muted = true; v.preload = "metadata"; v.src = url;
   const ok = await new Promise(res => { const t = setTimeout(() => res(false), 8000); v.onloadedmetadata = () => { clearTimeout(t); res(Number.isFinite(v.duration) && v.duration > 0.5); }; v.onerror = () => { clearTimeout(t); res(false); }; });

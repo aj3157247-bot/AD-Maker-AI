@@ -2535,7 +2535,7 @@ async function renderVideo(voiceBlob) {
           log(`⚡ ویدئوی اصلی دست‌نخورده + گویندگی (بدون رندر مجدد): ${formatVideoTime(state.renderedDurationSeconds)}`, "success");
           return lossless;
         }
-      } catch (e) { console.warn("lossless remux failed", e); log("ترکیب مستقیم ممکن نشد؛ ضبط ساده‌ی ویدئو امتحان می‌شود.", "info"); }
+      } catch (e) { console.warn("lossless remux failed", e); log(`ترکیب مستقیم ممکن نشد (${String(e?.message || e).slice(0, 120)}) ؛ ضبط ساده‌ی ویدئو امتحان می‌شود.`, "error"); }
       // 2) fallback: record the video natively with the narration
       const nb = await recordRawNative(media[0].el, voiceSource, dest, total, state.quality === "hd" ? 8000000 : 5000000).catch(e => { console.warn("native raw record failed", e); return null; });
       if (nb && nb.size > 10000) {
