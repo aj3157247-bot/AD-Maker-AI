@@ -19,7 +19,7 @@ const EMOJI = { sad: "😕", worried: "😟", happy: "😄", surprised: "😮", 
 
 export function describeCharacter(ch, hijab) {
   const female = ch.type === "woman" || ch.type === "girl";
-  let s = BASE[ch.type] || "a person";
+  let s = ch.age === "old" ? (ch.type === "woman" ? "an elderly grandmother in her seventies" : "an elderly grandfather in his seventies") : BASE[ch.type] || "a person";
   if (female && hijab) s += ` wearing a ${colorName(ch.scarf)} hijab`; else s += ` with ${colorName(ch.hair)} ${female ? "hair" : "short hair"}`;
   if (ch.beard && ch.type === "man") s += " and a short beard";
   if (ch.glasses) s += ", wearing glasses";

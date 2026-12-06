@@ -43,6 +43,12 @@ const CAMERAS = ["auto", "orbit", "dolly", "static", "handheld"];
 const HAIRSTYLES = ["short", "long", "braids", "tuft", "bun", "bald"];
 const SKIN_HEX = ["#f1c9a5", "#e2b48c", "#d9a07a", "#f4d6b8", "#c68b63", "#a86f4a"];
 
+export function guessAge(s) {
+  const t = String(s || "").toLowerCase();
+  if (/(پدربزرگ|مادربزرگ|پیرمرد|پیرزن|بابابزرگ|grand|elder|\bold\b)/.test(t)) return "old";
+  if (/(نوجوان|teen)/.test(t)) return "teen";
+  return "";
+}
 export function guessType(s) {
   const t = String(s || "").toLowerCase();
   if (/(دختر|girl|daughter|کیژه)/.test(t)) return "girl";
@@ -55,13 +61,16 @@ export function guessType(s) {
 
 function makeCharacter(id, type, i, raw = {}) {
   const hairStyle = HAIRSTYLES.includes(raw.hairStyle) ? raw.hairStyle : { man: "short", woman: "long", boy: "short", girl: "braids", child: "tuft" }[type];
+  let age = ["old", "teen"].includes(raw.age) ? raw.age : guessAge(`${id} ${raw.name || ""}`);
+  if ((age === "old" && type !== "man" && type !== "woman") || (age === "teen" && type !== "boy" && type !== "girl")) age = "";
+  const NAME_AGE = { oldman: "پدربزرگ", oldwoman: "مادربزرگ", teenboy: "نوجوان", teengirl: "نوجوان" };
   return {
-    id, type, name: (typeof raw.name === "string" && raw.name.trim() && raw.name.length < 14 ? raw.name.trim() : NAMES[type]), ph: i * 1.7,
+    id, type, age, sk: age === "old" ? 0.96 : age === "teen" ? 1.12 : 1, name: (typeof raw.name === "string" && raw.name.trim() && raw.name.length < 14 ? raw.name.trim() : NAME_AGE[age + type] || NAMES[type]), ph: i * 1.7,
     skin: isHex(raw.skin) ? raw.skin : SKIN[i % SKIN.length],
-    hair: isHex(raw.hair) ? raw.hair : HAIR[(i * 2 + (type === "woman" ? 1 : 0)) % HAIR.length],
+    hair: isHex(raw.hair) ? raw.hair : age === "old" ? "#d9d9e2" : HAIR[(i * 2 + (type === "woman" ? 1 : 0)) % HAIR.length],
     outfit: isHex(raw.outfit) ? raw.outfit : OUTFIT[(i + (type === "girl" ? 0 : 2)) % OUTFIT.length],
     pants: isHex(raw.pants) ? raw.pants : i % 2 ? "#2f3b5c" : "#3b3f4f", scarf: isHex(raw.scarf) ? raw.scarf : SCARF[i % SCARF.length],
-    beard: raw.beard === true || (raw.beard === undefined && type === "man" && i % 2 === 0), hairStyle,
+    beard: raw.beard === true || (raw.beard === undefined && type === "man" && (age === "old" || i % 2 === 0)), hairStyle,
     glasses: raw.glasses === true || (raw.glasses === undefined && (type === "man" || type === "woman") && i % 3 === 1),
     tie: type === "man" && raw.tie !== false && i % 2 === 1 ? "#c0392b" : "",
     eyes: isHex(raw.eyes) ? raw.eyes : ["#4a3322", "#2f4a3a", "#3a3f5c", "#5a3a22"][i % 4],
@@ -175,7 +184,7 @@ const TYPE_DEF = {
 function limb(ctx, x1, y1, x2, y2, w, color) { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = "round"; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
 
 function drawCharacter(ctx, ch, st) {
-  const T = TYPE_DEF[ch.type], R = T.R, t = st.t;
+  const T0 = TYPE_DEF[ch.type], T = ch.sk && ch.sk !== 1 ? { ...T0, s: T0.s * ch.sk } : T0, R = T.R, t = st.t;
   const k = st.cs * T.s;
   const topY = -T.lh - T.th, hy = topY - 10 - R;
   const style = st.hijab && (ch.type === "woman" || ch.type === "girl") ? "scarf" : ch.type === "woman" ? "long" : ch.hairStyle;
@@ -419,10 +428,8 @@ export function createStoryRenderer(cfg) {
     // gentle push toward the speaker
     const ramp = cur ? easeInOut(Math.min((ms - cur.start) / 500, (cur.end - ms) / 300 + 0.001, 1)) : 0;
     const z = 1 + 0.05 * ramp, ox = lerp(W / 2, spkSlot ? spkSlot.x : W / 2, 0.6 * ramp);
-    const yaw = Math.sin(t * 0.4) * 0.03 + 0.012 * ramp * (spkSlot && spkSlot.x < W / 2 ? -1 : 1), dz = 1 + 0.025 * Math.sin(t * 0.25);
-    ctx.translate(ox, H * 0.62); ctx.scale(z * dz, z * dz); ctx.transform(1, 0, yaw, 1, -yaw * H * 0.1, 0); ctx.translate(-ox, -H * 0.62);
-    const cam = makeCamera(W, H, groundY, yaw * 5 + Math.sin(t * 0.3) * 0.05, 0.1 + 0.02 * Math.sin(t * 0.2), 560 * (1 - 0.07 * ramp));
-    try { drawSet3D(ctx, cam, sc.setting, t, W, H); } catch (e) { drawBackground(ctx, sc.setting, t, W, H); floor3d(ctx, t); }
+    ctx.translate(ox, H * 0.62); ctx.scale(z, z); ctx.translate(-ox, -H * 0.62);
+    drawBackground(ctx, sc.setting, t, W, H);
 
     // app showcase
     const win = sc.wins.find(w => ms >= w.start && ms <= w.end);
@@ -439,14 +446,11 @@ export function createStoryRenderer(cfg) {
       const lastLine = [...sc.lines].reverse().find(l => l.who === slot.id && l.start <= ms);
       const other = spkSlot && !speaking ? spkSlot : sc.slots.find(s => s.id !== slot.id);
       const look = other ? Math.sign(other.x - slot.x) * (rtl ? 1 : 1) : 0;
-      const di = sc.slots.indexOf(slot), dep = sc.slots.length > 1 ? di / (sc.slots.length - 1) : 0.5, yy0 = groundY + (dep - 0.5) * 34 * u, dsc = 0.95 + dep * 0.1, px = -yaw * W * 0.35;
-      if (speaking) spot(ctx, x + px, yy0, cs * slot.scale * dsc, t);
-      const mk = (yy) => ({
-        x: x + px, y: yy, cs: cs * slot.scale * dsc, t, walk: e < 1, speaking, amp, hijab, look,
+      heights[slot.id] = drawCharacter(ctx, ch, {
+        x, y: groundY, cs: cs * slot.scale, t, walk: e < 1, speaking, amp, hijab, look,
         emotion: lastLine ? lastLine.emotion : "neutral", gestureSide: other && other.x < slot.x ? -1 : 1,
         pointUp: speaking && cur.show === "app" && amp > 0.1 && Math.sin(t * 2) > 0.8
       });
-      try { heights[slot.id] = drawChar3D(ctx, cam, ch, { ...mk(yy0), x, z: (dep - 0.5) * 50 }, groundY); } catch (e) { heights[slot.id] = draw3D(ctx, ch, mk(yy0), yy0, slot); }
     });
 
     // emotion emoji above the speaker
@@ -559,10 +563,11 @@ export function createStoryRenderer(cfg) {
     const w = ctx.measureText(text).width + fs * 1.6, h = fs * 2;
     ctx.save(); ctx.globalAlpha = a; ctx.translate(cx, cy + (1 - a) * fs);
     const g = ctx.createLinearGradient(-w / 2, 0, w / 2, 0); g.addColorStop(0, c1); g.addColorStop(1, c2);
-    ctx.shadowColor = "rgba(0,0,0,.4)"; ctx.shadowBlur = fs * 0.8; rrect(ctx, -w / 2, -h / 2, w, h, h / 2); ctx.fillStyle = g; ctx.fill();
-    ctx.shadowBlur = 0; ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.stroke();
+    rrect(ctx, -w / 2, -h / 2, w, h, h / 2); ctx.fillStyle = g; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = "rgba(255,255,255,.55)"; ctx.stroke();
     ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(text, 0, fs * 0.06); ctx.restore();
   }
+  const vigC = {};
   function overlay(ctx, ms) {
     const t = ms / 1000, end = ms >= tl.endCard.start;
     ctx.save();
@@ -575,8 +580,9 @@ export function createStoryRenderer(cfg) {
       ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
       const cg = ctx.createLinearGradient(0, 0, 0, H); cg.addColorStop(0, "rgba(255,170,90,.10)"); cg.addColorStop(1, "rgba(60,70,160,.16)"); ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H);
     }
-    const v = ctx.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.75);
-    v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, end ? "rgba(0,0,0,.35)" : gl3 ? "rgba(0,0,0,.32)" : "rgba(0,0,0,.5)"); ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+    const vk = end ? 1 : gl3 ? 2 : 3;
+    if (!vigC[vk] || vigC[vk].width !== ctx.canvas.width) { const c = document.createElement("canvas"); c.width = ctx.canvas.width; c.height = ctx.canvas.height; const o = c.getContext("2d"); o.setTransform(c.width / W, 0, 0, c.height / H, 0, 0); const v = o.createRadialGradient(W / 2, H * 0.5, Math.min(W, H) * 0.35, W / 2, H * 0.5, Math.max(W, H) * 0.75); v.addColorStop(0, "rgba(0,0,0,0)"); v.addColorStop(1, end ? "rgba(0,0,0,.35)" : gl3 ? "rgba(0,0,0,.32)" : "rgba(0,0,0,.5)"); o.fillStyle = v; o.fillRect(0, 0, W, H); vigC[vk] = c; }
+    ctx.drawImage(vigC[vk], 0, 0, W, H);
     if (!end) {
       const sc = scenes[sceneIndexAt(ms)];
       const cur = sc.lines.find(l => ms >= l.start && ms < l.end), ch = cur && chars.get(cur.who), slot = cur && sc.slots.find(s => s.id === cur.who);

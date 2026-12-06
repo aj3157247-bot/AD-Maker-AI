@@ -184,7 +184,7 @@ function renderShell() {
                 <button type="button" data-ex="یک دختر و یک پسر در پارک هستند. دختر می‌گوید یادگیری انگلیسی برایش سخت است. پسر اپلیکیشن «زبان‌آموز» را نشان می‌دهد که با بازی و داستان انگلیسی یاد می‌دهد. دختر هیجان‌زده می‌شود و می‌گوید از همین امشب شروع می‌کند.">📚 اپلیکیشن آموزشی</button>
                 <button type="button" data-ex="یک مرد و یک کودک در اتاق نشیمن هستند. کودک می‌پرسد چرا آسمان آبی است. مرد کمی فکر می‌کند و با شوخی جواب می‌دهد. هر دو می‌خندند.">😄 داستان کوتاه</button>
               </div>
-              <div class="hint">شخصیت‌ها (دختر، پسر، مرد، زن، کودک)، مکان (پارک، کافه، خیابان…) و حال‌وهوا (غروب، شب…) را بنویس. AI کارگردانی می‌کند: گفتگو، احساس، حرکات، نور و دوربین ۳بعدی؛ و هر شخصیت با صدای خودش حرف می‌زند.</div>
+              <div class="hint">شخصیت‌ها (دختر، پسر، مرد، زن، کودک، پدربزرگ، مادربزرگ، نوجوان)، مکان (پارک، کافه، خیابان…) و حال‌وهوا (غروب، شب…) را بنویس. AI کارگردانی می‌کند: گفتگو، احساس، حرکات، نور و دوربین ۳بعدی؛ و هر شخصیت با صدای خودش حرف می‌زند.</div>
             </div>
             <div class="story3d-opts">
               <div class="opt-title">🎬 تنظیمات سینمایی ۳بعدی <small>Three.js</small></div>
@@ -212,7 +212,7 @@ function renderShell() {
               <label class="anim-toggle only-3d"><input type="checkbox" id="story3dToggle" checked><span>موتور واقعی ۳بعدی (WebGL) — اگر خاموش شود، نسخهٔ ساده استفاده می‌شود</span></label>
             </div>
             <label class="anim-toggle"><input type="checkbox" id="hijabToggle"><span>روسری برای شخصیت‌های زن و دختر (اختیاری)</span></label>
-            <div class="voice-legend"><span>🧔 مرد</span><span>👩 زن</span><span>👦 پسر</span><span>👧 دختر</span><span>🧒 کودک</span></div>
+            <div class="voice-legend"><span>🧔 مرد</span><span>👩 زن</span><span>👦 پسر</span><span>👧 دختر</span><span>🧒 کودک</span><span>👴 پدربزرگ</span><span>👵 مادربزرگ</span><span>🧑 نوجوان</span></div>
           </div>
 
           <div class="field creation-mode-field focus-script">
@@ -2102,11 +2102,11 @@ const ROLE_LABEL = { man: "مرد", woman: "زن", boy: "پسر", girl: "دخت�
 // Different voices come from the server (one per role). If the provider could not give
 // distinct voices, a small pitch change keeps the characters apart; a child is always a bit higher.
 function roleRate(role, provider) {
-  if (/eleven/i.test(provider || "")) return ({ man: 0.96, woman: 1.0, boy: 1.06, girl: 1.05, child: 1.2 })[role] || 1;
-  return ({ man: 0.9, woman: 1.0, girl: 1.1, boy: 1.07, child: 1.26 })[role] || 1;
+  if (/eleven/i.test(provider || "")) return ({ man: 0.96, woman: 1.0, boy: 1.06, girl: 1.05, child: 1.2, grandpa: 0.92, grandma: 0.96, teenboy: 1.0, teengirl: 1.01 })[role] || 1;
+  return ({ man: 0.9, woman: 1.0, girl: 1.1, boy: 1.07, child: 1.26, grandpa: 0.86, grandma: 0.94, teenboy: 1.0, teengirl: 1.03 })[role] || 1;
 }
 // per-role tone shaping: [low-cut Hz, warmth dB @180Hz, presence dB @3.2kHz, air dB @8kHz, reverb send]
-const ROLE_EQ = { man: [70, 4, 1.5, -1, 0.09], woman: [100, 1.5, 3, 2.5, 0.11], boy: [110, 0, 3.5, 1.5, 0.1], girl: [120, -0.5, 3, 3.5, 0.12], child: [150, -2, 3.5, 4.5, 0.13] };
+const ROLE_EQ = { man: [70, 4, 1.5, -1, 0.09], woman: [100, 1.5, 3, 2.5, 0.11], boy: [110, 0, 3.5, 1.5, 0.1], girl: [120, -0.5, 3, 3.5, 0.12], child: [150, -2, 3.5, 4.5, 0.13], grandpa: [65, 5, 0.5, -3, 0.1], grandma: [90, 2, 1.5, -1.5, 0.11], teenboy: [95, 1.5, 3, 1, 0.1], teengirl: [110, 0, 3, 2.5, 0.11] };
 // emotion shapes how fast / loud a line is spoken (the server also changes the voice style per emotion)
 const EMO_RATE = { happy: 1.03, excited: 1.06, sad: 0.93, worried: 0.98, surprised: 1.04, thinking: 0.96, neutral: 1 };
 const EMO_GAIN = { happy: 1.04, excited: 1.12, sad: 0.82, worried: 0.9, surprised: 1.08, thinking: 0.88, neutral: 1 };
@@ -2143,6 +2143,8 @@ async function synthesizeStoryVoices(story) {
   const charOf = id => story.characters.find(c => c.id === id) || story.characters[0];
   // two characters of the same type (e.g. two women) get different voices: slot = their index among that type
   const slotOf = c => story.characters.filter(x => x.type === c.type).indexOf(c);
+  // elders / teenagers keep the base voice of their type but get their own pace and tone
+  const voiceRole = c => c.age === "old" ? (c.type === "man" ? "grandpa" : "grandma") : c.age === "teen" ? (c.type === "boy" ? "teenboy" : "teengirl") : c.type;
   const out = new Array(lines.length);
   let next = 0, done = 0, fatal = null;
   const worker = async () => {
@@ -2150,10 +2152,10 @@ async function synthesizeStoryVoices(story) {
       const i = next++, l = lines[i], c = charOf(l.who);
       let res = null, err = null;
       for (let a = 0; a < 2 && !res; a++) {
-        try { res = await fetchLineAudio(l.text, c.type, { emotion: l.emotion, slot: slotOf(c), name: c.name, trait: c.trait, seed: strHash(c.id + c.name) }); } catch (e) { err = e; await wait(900); }
+        try { res = await fetchLineAudio(l.text, voiceRole(c), { emotion: l.emotion, slot: slotOf(c), name: c.name, trait: c.trait, seed: strHash(c.id + c.name) }); } catch (e) { err = e; await wait(900); }
       }
       if (!res) { fatal = err || new Error("ساخت صدا ناموفق بود."); return; }
-      out[i] = { ...res, role: c.type, charId: c.id, emotion: l.emotion, slot: slotOf(c), trait: c.trait || "" };
+      out[i] = { ...res, role: voiceRole(c), charId: c.id, emotion: l.emotion, slot: slotOf(c), trait: c.trait || "" };
       done++;
       setProgress(40 + (done / lines.length) * 22, "گویندگی شخصیت‌ها", `${done} از ${lines.length} دیالوگ با صدای شخصیت خودش ساخته شد`);
     }
@@ -2249,7 +2251,7 @@ async function generateRealImages(story, tl) {
   };
   await Promise.race([Promise.all([worker(), worker()]), wait(170000)]);
   stop = true;
-  if (!state.realImages.size) { state.realFallback = true; log("سرویس تصویرسازی فعال نیست یا جواب نداد؛ به‌جای آن انیمیشن ۳بعدی ساخته می‌شود.", "info"); }
+  if (!state.realImages.size) { state.realFallback = true; log("سرویس تصویرسازی فعال نیست یا جواب نداد؛ به‌جای آن انیمیشن ۲بعدی ساخته می‌شود.", "info"); }
   else log(`${state.realImages.size} تصویر واقعی آماده شد.`, "success");
 }
 
@@ -2535,7 +2537,7 @@ async function renderVideo(voiceBlob) {
     if (storyMode) {
       const vms = voiceDuration * 1000;
       const useReal = state.buildMode === "real" && !state.realFallback && !!state.realImages?.size;
-      storyR = storyRef = useReal ? createRealRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, images: state.realImages, W, H }) : createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang(), use3d: state.story3d, mood: state.storyMood, camera: state.storyCamera, quality: state.quality });
+      storyR = storyRef = useReal ? createRealRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, images: state.realImages, W, H }) : createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang(), use3d: state.buildMode === "real" ? false : state.story3d, mood: state.storyMood, camera: state.storyCamera, quality: state.quality });
       if (storyR.isReal) log("🎥 انیمیشن واقعی: نماهای سینمایی AI با حرکت دوربین و صدای هر شخصیت.", "success"); else log(storyR.is3d ? "🎬 موتور ۳بعدی Three.js فعال شد (نور، سایه و دوربین سینمایی)." : "موتور ۳بعدی در دسترس نبود؛ نسخهٔ ساده استفاده شد.", storyR.is3d ? "success" : "info");
       captions = []; let prev = 0;
       state.storyTl.lines.forEach(l => { const a = Math.min(1, l.start / vms), b = Math.min(1, l.end / vms); if (a > prev) captions.push({ text: "", start: prev, end: a }); captions.push({ text: l.text, start: a, end: b }); prev = b; });
