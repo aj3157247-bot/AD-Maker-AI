@@ -1,6 +1,7 @@
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") { const blocked = apiGuard(request, url, env); if (blocked) return blocked; }
     if (url.pathname === "/api/health") {
       return json({ ok: true, service: "AD Maker AI", version: "5.0.0", imageAIConfigured: Boolean(env.AI || env.GEMINI_API_KEY), openrouterConfigured: Boolean(env.OPENROUTER_API_KEY), groqConfigured: Boolean(env.GROQ_API_KEY), elevenlabsConfigured: Boolean(env.ELEVENLABS_API_KEY), geminiConfigured: Boolean(env.GEMINI_API_KEY), cloudflareAIConfigured: Boolean(env.AI) });
     }
@@ -22,6 +23,26 @@ export default {
     return env.ASSETS.fetch(request);
   }
 };
+
+// ---- API protection: these endpoints spend paid keys (ElevenLabs / Gemini / OpenRouter) ----
+const RATE = new Map(); // best-effort per-isolate limiter
+function apiGuard(request, url, env) {
+  if (request.method === "OPTIONS") return null;
+  const origin = request.headers.get("origin"), site = request.headers.get("sec-fetch-site");
+  const allowed = String(env.ALLOWED_ORIGINS || "").split(",").map(s => s.trim()).filter(Boolean);
+  const sameSite = !origin || origin === url.origin || allowed.includes(origin) || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  if (!sameSite || site === "cross-site") return json({ error: "forbidden_origin", detail: "این درخواست فقط از خود سایت پذیرفته می‌شود." }, 403);
+  if (request.method === "POST") {
+    const len = Number(request.headers.get("content-length") || 0), isUpload = url.pathname.startsWith("/api/analyze-video/upload");
+    if (len > (isUpload ? 60_000_000 : 3_000_000)) return json({ error: "payload_too_large", detail: "حجم درخواست بیش از حد مجاز است." }, 413);
+    const ip = request.headers.get("cf-connecting-ip") || "anon", now = Date.now(), rec = RATE.get(ip) || { t: now, n: 0 };
+    if (now - rec.t > 60_000) { rec.t = now; rec.n = 0; }
+    rec.n++; RATE.set(ip, rec);
+    if (RATE.size > 5000) for (const [k, v] of RATE) if (now - v.t > 60_000) RATE.delete(k);
+    if (rec.n > 240) return json({ error: "rate_limited", detail: "درخواست‌ها زیاد است؛ کمی صبر کن و دوباره تلاش کن." }, 429);
+  }
+  return null;
+}
 
 async function requireGemini(env) {
   if (!env.GEMINI_API_KEY) return json({ error: "gemini_missing_api_key", detail: "برای تحلیل مستقیم ویدئو باید Secret با نام GEMINI_API_KEY را در Cloudflare اضافه کنی." }, 503);
