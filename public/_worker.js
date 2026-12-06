@@ -1071,7 +1071,7 @@ async function tts(request, env) {
     // GEMINI_API_KEY. It explicitly supports Persian (Afghanistan) and Southern
     // Pashto, and returns standard WAV audio.
     if (env.GEMINI_API_KEY) {
-      const result = await geminiTtsFallback(env.GEMINI_API_KEY, text, language, String(b.role || '').toLowerCase());
+      const result = await geminiTtsFallback(env.GEMINI_API_KEY, text, language, ({ grandpa: 'man', grandma: 'woman', teenboy: 'boy', teengirl: 'girl' })[String(b.role || '').toLowerCase()] || String(b.role || '').toLowerCase());
       if (result.ok) return json(result.data);
       errors.push({ provider: 'gemini-tts', status: result.status || 502, code: result.code || 'gemini_tts_failed', detail: result.detail || '' });
     }
@@ -1079,7 +1079,7 @@ async function tts(request, env) {
     // 3) OpenRouter TTS fallback. The existing OPENROUTER_API_KEY can route to
     // Google's current Gemini 3.8 Flash-Lite TTS without another secret.
     if (env.OPENROUTER_API_KEY) {
-      const result = await openRouterTtsFallback(env.OPENROUTER_API_KEY, text, language, String(b.role || '').toLowerCase());
+      const result = await openRouterTtsFallback(env.OPENROUTER_API_KEY, text, language, ({ grandpa: 'man', grandma: 'woman', teenboy: 'boy', teengirl: 'girl' })[String(b.role || '').toLowerCase()] || String(b.role || '').toLowerCase());
       if (result.ok) return json(result.data);
       errors.push({ provider: 'openrouter-tts', status: result.status || 502, code: result.code || 'openrouter_tts_failed', detail: result.detail || '' });
     }
@@ -1510,7 +1510,7 @@ async function storyScript(request, env) {
 
 RULES
 1. The scenario is the ONLY source of content. Keep every point it makes. Do NOT add new facts, features, prices, claims, products or links. You may write natural conversational wording and short reactions (for example "really?" or "thank you!"), but never new information.
-2. Characters: use the characters the scenario mentions. Allowed types: girl, boy, man, woman, child. For an elderly character (grandfather/grandmother) use type man or woman with \"age\":\"old\"; for a teenager use type boy or girl with \"age\":\"teen\". If it mentions only one, you may add one natural helper. Maximum 4 characters. Each gets a short "id" (like girl1), a "type", and optional hex colors "outfit" and "hair".
+2. Characters: use the characters the scenario mentions. Allowed types: girl, boy, man, woman, child. For an elderly character (grandfather/grandmother) use type man or woman with \"age\":\"old\"; for a teenager use type boy or girl with \"age\":\"teen\". For an elderly character (grandfather/grandmother) use type man or woman with \"age\":\"old\"; for a teenager use type boy or girl with \"age\":\"teen\". If it mentions only one, you may add one natural helper. Maximum 4 characters. Each gets a short "id" (like girl1), a "type", and optional hex colors "outfit" and "hair".
 3. Every line is ONE character speaking: 3 to 16 words, natural spoken ${lang} (colloquial but polite), no emojis, no stage directions, no speaker-name prefix, no brackets.
 4. If the scenario names an app, website or brand, write it exactly as intended (fix capitalisation, e.g. VidPik) and put it in "appName"; otherwise "appName" is "". Mark the lines that introduce or explain it with "show":"app"; all other lines "show":"none".
 5. "emotion" per line is one of: neutral, happy, sad, surprised, thinking, worried, excited.
