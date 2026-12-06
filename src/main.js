@@ -1,5 +1,6 @@
 import { createRealRenderer, buildRealShots } from "./real.js";
 import { canEncodeOffline, encodeOffline, mixForExport } from "./offline.js";
+import { remuxVideoWithVoice } from "./rawmux.js";
 import "./style.css";
 import { normalizeStory, buildLocalStory, buildTimeline, computeEnvelope, createStoryRenderer } from "./story.js";
 import { buildLocalStoryboard, normalizeStoryboard, enrichStoryboard, createAnimatedRenderer } from "./animation.js";
@@ -2526,6 +2527,16 @@ async function renderVideo(voiceBlob) {
 
     // ---- RAW VIDEO: record the user's own video natively (no canvas redraw, no seeking => no lag, original quality)
     if (rawVideo) {
+      // 1) lossless remux: the video track is copied untouched, narration becomes the audio (instant, no lag)
+      try {
+        const lossless = await remuxVideoWithVoice(state.assets[0], voiceBuf, total / 1000, p => setProgress(86 + p * 12, "ترکیب ویدئو و گویندگی", "ویدئوی تو بدون هیچ افت کیفیت و لگ"), musicBuf);
+        if (lossless && lossless.size > 10000) {
+          state.renderedDurationSeconds = total / 1000;
+          log(`⚡ ویدئوی اصلی دست‌نخورده + گویندگی (بدون رندر مجدد): ${formatVideoTime(state.renderedDurationSeconds)}`, "success");
+          return lossless;
+        }
+      } catch (e) { console.warn("lossless remux failed", e); log("ترکیب مستقیم ممکن نشد؛ ضبط ساده‌ی ویدئو امتحان می‌شود.", "info"); }
+      // 2) fallback: record the video natively with the narration
       const nb = await recordRawNative(media[0].el, voiceSource, dest, total, state.quality === "hd" ? 8000000 : 5000000).catch(e => { console.warn("native raw record failed", e); return null; });
       if (nb && nb.size > 10000) {
         state.renderedDurationSeconds = total / 1000;

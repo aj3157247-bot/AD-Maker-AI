@@ -22,7 +22,7 @@ async function pickVideoConfig(width, height, fps, bitrate) {
   }
   return null;
 }
-async function pickAudioConfig(sampleRate, channels) {
+export async function pickAudioConfig(sampleRate, channels) {
   for (const [codec, mux] of [["mp4a.40.2", "aac"], ["opus", "opus"]]) {
     const cfg = { codec, sampleRate, numberOfChannels: channels, bitrate: 128000 };
     try { const s = await AudioEncoder.isConfigSupported(cfg); if (s?.supported) return { cfg: s.config || cfg, mux }; } catch (_) {}
