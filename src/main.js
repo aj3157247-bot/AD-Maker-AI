@@ -772,6 +772,13 @@ function updateVideoAnalysisUI() {
   }
 }
 
+async function probeVideoSeconds(file) {
+  const u = URL.createObjectURL(file), v = document.createElement("video");
+  v.preload = "metadata"; v.muted = true; v.src = u;
+  const d = await new Promise(res => { const t = setTimeout(() => res(0), 6000); v.onloadedmetadata = () => { clearTimeout(t); res(Number.isFinite(v.duration) ? v.duration : 0); }; v.onerror = () => { clearTimeout(t); res(0); }; });
+  URL.revokeObjectURL(u); return d;
+}
+
 async function analyzeUploadedVideo(options = {}) {
   const allowDegraded = Boolean(options?.allowDegraded);
   const video = state.assets.find(isVideoFile);
@@ -1674,7 +1681,16 @@ $("#scriptBtn").onclick = async () => {
     if (state.assets.length) log(t("mediaReady"), "success"); else log(t("noMedia"));
 
     let videoAnalysis = state.videoAnalysis;
-    const shouldAnalyzeVideo = state.buildMode === "pro" || state.buildMode === "video";
+    // Raw-video mode: ONE uploaded video in the media section => the video stays untouched, only narration is added.
+    if (state._restoreDur) { state.duration = state._restoreDur.d; state.durationAuto = state._restoreDur.a; state._restoreDur = null; }
+    const rawVideoFile = state.assets.length === 1 && isVideoFile(state.assets[0]) && !["animation", "story", "real"].includes(state.buildMode) ? state.assets[0] : null;
+    state.rawVideo = !!rawVideoFile; state.rawVideoSeconds = 0;
+    if (rawVideoFile) {
+      state.rawVideoSeconds = await probeVideoSeconds(rawVideoFile);
+      if (state.rawVideoSeconds > 0) { state._restoreDur = { d: state.duration, a: state.durationAuto }; state.duration = Math.max(5, Math.round(state.rawVideoSeconds)); state.durationAuto = false; }
+      log("🎞️ ویدئوی تو دست‌نخورده می‌ماند؛ فقط گویندگیِ هوشمند بر اساس محتوای واقعی ویدئو روی آن قرار می‌گیرد.", "success");
+    }
+    const shouldAnalyzeVideo = state.buildMode === "pro" || state.buildMode === "video" || !!rawVideoFile;
     // FAST TEAM START: while Gemini/Groq/OpenRouter analyze the video, the text
     // specialists immediately start building a provisional script from the
     // verified user input. This removes idle time between analysis and scripting.
@@ -1684,7 +1700,7 @@ $("#scriptBtn").onclick = async () => {
       earlyScriptPoolPromise = api("/api/ai/work-pool", {
         brand, description: desc, customScript: state.scriptMode === "hybrid" ? customScript : "",
         scriptMode: state.scriptMode, language: state.language, duration: state.duration, auto: state.durationAuto,
-        targetWords: earlyTargetWords, phase: "script",
+        targetWords: earlyTargetWords, phase: "script", rawVideo: !!state.rawVideo, videoSeconds: Math.round(state.rawVideoSeconds || 0),
         analysis: { summary: "", facts: [], scenes: [], script: "" }
       }, 45000).then(pool => {
         if (pool?.script) {
@@ -1767,7 +1783,7 @@ $("#scriptBtn").onclick = async () => {
         contextualPoolPromise = api("/api/ai/work-pool", {
           brand, description: desc, customScript: state.scriptMode === "hybrid" ? customScript : "",
           scriptMode: state.scriptMode, language: state.language, duration: state.duration, auto: state.durationAuto,
-          targetWords, phase: "script",
+          targetWords, phase: "script", rawVideo: !!state.rawVideo, videoSeconds: Math.round(state.rawVideoSeconds || 0),
           analysis: {
             summary: currentAnalysis.summary || "",
             facts: Array.isArray(currentAnalysis.facts) ? currentAnalysis.facts : [],
@@ -2291,7 +2307,6 @@ async function runStoryPipeline() {
     const mixed = await mixStoryAudio(story, results);
     state.voiceBlob = mixed.voiceBlob; state.storyTl = mixed.tl; state.storyEnvs = mixed.envs;
     state.durationAuto = true; state.duration = Math.ceil(mixed.tl.total / 1000);
-    if (state.buildMode === "real") await generateRealImages(story, mixed.tl);
     state.generated = true;
     await performRender(true);
   } catch (e) {
@@ -2398,6 +2413,26 @@ async function generateSceneImages(sb) {
   if (done) log(`${done} تصویر AI آماده شد.`, "success");
 }
 
+// Records the uploaded video exactly as it is (native decoder -> MediaRecorder) with the narration mixed in.
+async function recordRawNative(el, voiceSource, dest, totalMs, videoBps) {
+  const cap = el.captureStream || el.mozCaptureStream; if (!cap || !window.MediaRecorder) throw new Error("captureStream unsupported");
+  el.muted = true; el.loop = false; el.playsInline = true;
+  try { el.currentTime = 0; } catch (_) {}
+  const vs = cap.call(el), vt = vs.getVideoTracks(); if (!vt.length) throw new Error("no video track");
+  const stream = new MediaStream([...vt, ...dest.stream.getAudioTracks()]);
+  const mime = ["video/mp4;codecs=avc1.42E01E,mp4a.40.2", "video/mp4", "video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm"].find(x => MediaRecorder.isTypeSupported(x));
+  if (!mime) throw new Error("no recorder format");
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 128000 });
+  const chunks = []; rec.ondataavailable = e => { if (e.data?.size) chunks.push(e.data); };
+  const done = new Promise((res, rej) => { rec.onerror = e => rej(e.error || new Error("recorder error")); rec.onstop = () => res(new Blob(chunks, { type: mime })); });
+  await Promise.race([el.play(), new Promise((_, rej) => setTimeout(() => rej(new Error("play timeout")), 5000))]);
+  await new Promise(res => { if (el.readyState >= 3 && !el.paused) return res(); const t = setTimeout(res, 1500); el.addEventListener("playing", () => { clearTimeout(t); res(); }, { once: true }); });
+  voiceSource.start(0); rec.start(500);
+  await new Promise(res => { const t = setTimeout(res, totalMs + 150); el.addEventListener("ended", () => setTimeout(() => { clearTimeout(t); res(); }, 250), { once: true }); });
+  try { if (rec.state !== "inactive") rec.stop(); } catch (_) {}
+  return done;
+}
+
 async function renderVideo(voiceBlob) {
   if (!voiceBlob || !voiceBlob.size) throw new Error("گویندگی صوتی آماده نیست؛ ابتدا گویندگی AI را با موفقیت بساز.");
   const animMode = state.buildMode === "animation";
@@ -2438,6 +2473,7 @@ async function renderVideo(voiceBlob) {
       throw new Error(`فرمت «${f.name}» در این مرورگر قابل پردازش نیست.`);
     }
   }
+  const rawVideo = !animMode && !storyMode && media.length === 1 && media[0].type === "video";
   const animBgImages = animMode ? media.filter(m => m.type === "image").map(m => m.el) : [];
   if (animMode) media.length = 0;
 
@@ -2483,9 +2519,23 @@ async function renderVideo(voiceBlob) {
     const requestedTotal = state.durationAuto ? 0 : Math.max(15, Number(state.duration) || 15);
     const voiceDuration = voiceBuf.duration;
     const mediaDuration = media.reduce((sum, item) => sum + Math.max(0.1, Number(item.duration) || 0.1), 0);
-    const total = Math.max(requestedTotal, voiceDuration + 0.6, mediaDuration) * 1000;
+    const total = (rawVideo ? Math.max(voiceDuration + 0.6, mediaDuration) : Math.max(requestedTotal, voiceDuration + 0.6, mediaDuration)) * 1000;
     if (voiceDuration > requestedTotal + 0.5 && requestedTotal) {
       log(`گویندگی ${Math.ceil(voiceDuration)} ثانیه است؛ ویدئو برای پخش کامل متن تا ${Math.ceil(total / 1000)} ثانیه ادامه پیدا می‌کند.`, "info");
+    }
+
+    // ---- RAW VIDEO: record the user's own video natively (no canvas redraw, no seeking => no lag, original quality)
+    if (rawVideo) {
+      const nb = await recordRawNative(media[0].el, voiceSource, dest, total, state.quality === "hd" ? 8000000 : 5000000).catch(e => { console.warn("native raw record failed", e); return null; });
+      if (nb && nb.size > 10000) {
+        state.renderedDurationSeconds = total / 1000;
+        const out = await addOutputDurationMetadata(nb, state.renderedDurationSeconds);
+        log(`خروجی نهایی (ویدئوی اصلی + گویندگی): ${formatVideoTime(state.renderedDurationSeconds)}`, "success");
+        return out;
+      }
+      log("ضبط مستقیم ویدئو ممکن نشد؛ روش معمولی استفاده می‌شود.", "info");
+      try { media[0].el.pause(); media[0].el.currentTime = 0; } catch (_) {}
+      voiceSource = audioCtx.createBufferSource(); voiceSource.buffer = voiceBuf; voiceSource.connect(dest);
     }
 
     // Keep the screen awake and warn if the tab is hidden: browsers throttle hidden tabs,
@@ -2536,9 +2586,9 @@ async function renderVideo(voiceBlob) {
     let storyR = null, captions;
     if (storyMode) {
       const vms = voiceDuration * 1000;
-      const useReal = state.buildMode === "real" && !state.realFallback && !!state.realImages?.size;
-      storyR = storyRef = useReal ? createRealRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, images: state.realImages, W, H }) : createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang(), use3d: state.buildMode === "real" ? false : state.story3d, mood: state.storyMood, camera: state.storyCamera, quality: state.quality });
-      if (storyR.isReal) log("🎥 انیمیشن واقعی: نماهای سینمایی AI با حرکت دوربین و صدای هر شخصیت.", "success"); else log(storyR.is3d ? "🎬 موتور ۳بعدی Three.js فعال شد (نور، سایه و دوربین سینمایی)." : "موتور ۳بعدی در دسترس نبود؛ نسخهٔ ساده استفاده شد.", storyR.is3d ? "success" : "info");
+      const useReal = false; // "real animation" is now a professional cinematic 2D engine
+      storyR = storyRef = useReal ? createRealRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, images: state.realImages, W, H }) : createStoryRenderer({ story: state.story, tl: state.storyTl, envs: state.storyEnvs, W, H, brandColor: state.brandColor, hijab: state.hijab, rtl: isRtlLang(), use3d: state.buildMode === "real" ? false : state.story3d, cine2d: state.buildMode === "real", mood: state.storyMood, camera: state.storyCamera, quality: state.quality });
+      if (storyR.isReal) log("🎥 انیمیشن واقعی: دوربین سینمایی ۲بعدی.", "success"); else log(storyR.is3d ? "🎬 موتور ۳بعدی Three.js فعال شد (نور، سایه و دوربین سینمایی)." : "موتور ۳بعدی در دسترس نبود؛ نسخهٔ ساده استفاده شد.", storyR.is3d ? "success" : "info");
       captions = []; let prev = 0;
       state.storyTl.lines.forEach(l => { const a = Math.min(1, l.start / vms), b = Math.min(1, l.end / vms); if (a > prev) captions.push({ text: "", start: prev, end: a }); captions.push({ text: l.text, start: a, end: b }); prev = b; });
       captions.push({ text: "", start: prev, end: 1.01 });

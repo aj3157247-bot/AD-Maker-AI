@@ -410,6 +410,26 @@ export function createStoryRenderer(cfg) {
   });
   const brand = isHex(brandColor) ? brandColor : "#7c5cff";
   // Real 3D (Three.js / WebGL). If WebGL is unavailable the old canvas engine below is used instead.
+  const cine2d = !!cfg.cine2d;
+  const camS = { x: W / 2, y: H / 2, z: 1, last: -1, si: -1 };
+  // cinematic 2D camera: wide / two-shot / medium / close-up per line, damped moves, slow push-in, never shows the edges
+  function cineCam(sc, cur, spk, ms) {
+    const n = sc.slots.length, idx = cur ? sc.lines.indexOf(cur) : 0, t = ms / 1000;
+    let kind = "wide";
+    if (cur && spk && ms - sc.start > 1400 && sc.end - ms > 700) { const kinds = n === 1 ? ["medium", "close", "medium", "close"] : ["two", "medium", "two", "close", "medium"]; kind = ((cur.emotion === "excited" || cur.emotion === "surprised") && idx % 2 === 0) ? "close" : kinds[idx % kinds.length]; }
+    const other = spk ? sc.slots.find(s => s !== spk) : null;
+    let tz = 1, tx = W / 2, ty = H / 2;
+    if (kind === "two" && other) { tz = 1.12; tx = lerp(spk.x, other.x, 0.45); ty = H * 0.54; }
+    else if (kind === "medium" && spk) { tz = 1.38; tx = spk.x; ty = groundY - H * 0.3; }
+    else if (kind === "close" && spk) { tz = 1.7; tx = spk.x; ty = groundY - H * 0.4; }
+    else { tz = 1.02 + 0.03 * Math.sin(t * 0.3); }
+    if (cur) tz *= 1 + 0.05 * clamp((ms - cur.start) / 3000);
+    tx += Math.sin(t * 0.5) * W * 0.004;
+    const snap = camS.si !== sc.si || ms < camS.last - 50 || camS.last < 0, dt = snap ? 1 : clamp((ms - camS.last) / 1000, 0, 0.1), k = snap ? 1 : 1 - Math.exp(-dt * 3);
+    camS.z += (tz - camS.z) * k; camS.x += (tx - camS.x) * k; camS.y += (ty - camS.y) * k; camS.last = ms; camS.si = sc.si;
+    const hw = W / (2 * camS.z), hh = H / (2 * camS.z);
+    return { z: camS.z, x: clamp(camS.x, hw, W - hw), y: clamp(camS.y, hh, H - hh) };
+  }
   let gl3 = null;
   if (cfg.use3d !== false) {
     try { gl3 = createThreeStage({ story, tl, W, H, hijab, mood: cfg.mood || "auto", camera: cfg.camera || "auto", quality: cfg.quality || "hd", sample: (i, t) => ({ amp: ampAt(envs[i], t), vis: visAt(envs[i], t) }) }); }
@@ -428,7 +448,7 @@ export function createStoryRenderer(cfg) {
     // gentle push toward the speaker
     const ramp = cur ? easeInOut(Math.min((ms - cur.start) / 500, (cur.end - ms) / 300 + 0.001, 1)) : 0;
     const z = 1 + 0.05 * ramp, ox = lerp(W / 2, spkSlot ? spkSlot.x : W / 2, 0.6 * ramp);
-    ctx.translate(ox, H * 0.62); ctx.scale(z, z); ctx.translate(-ox, -H * 0.62);
+    if (cine2d) { const c = cineCam(sc, cur, spkSlot, ms); ctx.translate(W / 2, H / 2); ctx.scale(c.z, c.z); ctx.translate(-c.x, -c.y); } else { ctx.translate(ox, H * 0.62); ctx.scale(z, z); ctx.translate(-ox, -H * 0.62); }
     drawBackground(ctx, sc.setting, t, W, H);
 
     // app showcase
