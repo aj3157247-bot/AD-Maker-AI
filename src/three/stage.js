@@ -28,7 +28,7 @@ export function createThreeStage(cfg) {
   const vFov = portrait ? 46 : 34, tanV = Math.tan(THREE.MathUtils.degToRad(vFov / 2)), tanH = tanV * aspect;
   const dFit = width => width / (2 * tanH), dFitH = hgt => hgt / (2 * tanV);
   const camera = new THREE.PerspectiveCamera(vFov, aspect, 0.05, 120);
-  const shadowSize = quality === "hd" ? 2048 : 1024;
+  const shadowSize = quality === "hd" && !(navigator.maxTouchPoints > 0) ? 2048 : 1024;
   const chars = new Map(story.characters.map(c => [c.id, c]));
 
   // ---------------- build one 3D scene per story scene
@@ -50,9 +50,9 @@ export function createThreeStage(cfg) {
     const lines = tl.lines.map((l, i) => ({ ...l, idx: i })).filter(l => l.scene === si);
     const slots = ids.map((id, i) => {
       const ch = chars.get(id), x = (i - (n - 1) / 2) * sp, z = portrait && n > 2 ? (i % 2 ? -0.5 : 0.25) : 0;
-      const rig = buildCharacter(ch, { hijab }); scene.add(rig.root); rig.root.position.set(x, 0, z);
+      const rig = buildCharacter(ch, { hijab }); if (ch.sk && ch.sk !== 1) rig.root.scale.setScalar(ch.sk); scene.add(rig.root); rig.root.position.set(x, 0, z);
       const first = lines.find(l => l.who === id), enterAt = Math.max(sc.start + 100, (first ? first.start : sc.start) - 1000);
-      return { id, ch, rig, x, z, enterAt, from: x + (x < 0 ? -1 : 1) * (wideW * 0.75 + 1.2), h: charHeight(ch.type), phase: 0, lastX: x, lastMs: -1 };
+      return { id, ch, rig, x, z, enterAt, from: x + (x < 0 ? -1 : 1) * (wideW * 0.75 + 1.2), h: charHeight(ch.type) * (ch.sk || 1), phase: 0, lastX: x, lastMs: -1 };
     });
     // floating dust / pollen
     const r = rng(si * 31 + 5), pos = new Float32Array(90 * 3); for (let i = 0; i < 90; i++) { pos[i * 3] = (r() - 0.5) * 9; pos[i * 3 + 1] = r() * 3.2; pos[i * 3 + 2] = (r() - 0.5) * 5; }
@@ -144,14 +144,16 @@ export function createThreeStage(cfg) {
     S.slots.forEach(sl => { if (!sl.rig.root.visible) return; const top = v3.set(sl.rig.root.position.x, sl.h * 1.12, sl.z).project(camera), bot = new THREE.Vector3(sl.rig.root.position.x, 0, sl.z).project(camera); heads.set(sl.id, { x: (top.x * 0.5 + 0.5) * W, y: (1 - (top.y * 0.5 + 0.5)) * H, footY: (1 - (bot.y * 0.5 + 0.5)) * H, footX: (bot.x * 0.5 + 0.5) * W }); });
   }
 
-  let pw = 0, ph = 0;
-  function sizeTo(ctx) { const w = ctx.canvas.width, h = ctx.canvas.height; if (w !== pw || h !== ph) { pw = w; ph = h; renderer.setSize(w, h, false); } }
+  let pw = 0, ph = 0, rs = 1, ema = 16, nf = 0; // rs = adaptive render scale (keeps the recording smooth on slow phones)
+  function sizeTo(ctx) { const w = Math.round(ctx.canvas.width * rs), h = Math.round(ctx.canvas.height * rs); if (w !== pw || h !== ph) { pw = w; ph = h; renderer.setSize(w, h, false); } }
   function drawScene(ctx, si, ms, alpha = 1) {
     const S = scenes[Math.max(0, Math.min(scenes.length - 1, si))];
-    sizeTo(ctx); updateScene(S, ms); driveCamera(S, ms);
+    const t0 = performance.now(); sizeTo(ctx); updateScene(S, ms); driveCamera(S, ms);
     renderer.toneMappingExposure = S.M.exp; renderer.render(S.scene, camera);
     if (alpha >= 0.999) ctx.drawImage(renderer.domElement, 0, 0, W, H); else { ctx.save(); ctx.globalAlpha = alpha; ctx.drawImage(renderer.domElement, 0, 0, W, H); ctx.restore(); }
     collectHeads(S);
+    ema = ema * 0.92 + (performance.now() - t0) * 0.08;
+    if (++nf % 24 === 0) { if (ema > 38 && rs > 0.55) rs = Math.max(0.55, rs - 0.1); else if (ema < 16 && rs < 1) rs = Math.min(1, rs + 0.05); }
   }
   return { draw: drawScene, heads, dispose() { try { scenes.forEach(S => S.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); const m = o.material; (Array.isArray(m) ? m : m ? [m] : []).forEach(x => { x.map?.dispose?.(); x.dispose?.(); }); })); envTex.dispose(); pmrem.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); } catch (_) {} } };
 }
