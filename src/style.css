@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800;900&display=swap');
+
 :root{--bg:#06070b;--panel:#0e1017;--panel2:#121522;--line:#242837;--text:#f7f7fb;--muted:#9298a8;--brand:#7c5cff;--pink:#df58ff;--green:#4ce0ae;--danger:#ff6f82}
 *{box-sizing:border-box}html,body,#app{margin:0;min-height:100%;font-family:Vazirmatn,system-ui,sans-serif;color:var(--text);background:radial-gradient(650px 430px at 100% -5%,#32146a 0%,transparent 60%),radial-gradient(500px 400px at -10% 35%,#102044 0%,transparent 58%),var(--bg)}
 body{overflow-x:hidden}button,input,textarea,select{font:inherit}button{cursor:pointer}.app-shell{width:min(1180px,100%);margin:auto;padding:10px 12px 34px}.topbar{height:48px;display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.brand{display:flex;align-items:center;gap:9px}.brandmark{width:35px;height:35px;display:grid;place-items:center;border-radius:11px;background:linear-gradient(135deg,var(--brand),var(--pink));box-shadow:0 10px 30px #7c5cff40;font-size:17px}.brand strong{display:block;font-size:14px;line-height:1.1}.brand span{display:block;color:#72798a;font-size:8px;margin-top:3px}.top-actions{display:flex;align-items:center;gap:7px}.top-badge{display:flex;align-items:center;gap:5px;padding:6px 9px;border:1px solid #263c35;background:#0b1714;border-radius:99px;color:#a7ddcf;font-size:8px}.top-badge i{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 9px var(--green)}.icon-btn{width:32px;height:32px;border-radius:10px;border:1px solid #303543;background:#0e1017;color:#d8dbe5}
@@ -617,3 +617,9 @@ body{padding-bottom:96px}
 .wiz-bar .lib-tab i{background:transparent!important;font-size:18px}
 .wiz-bar .lib-tab.active{background:linear-gradient(135deg,#efeaff,#ffeefb);border-style:solid}
 .wiz-bar>em:nth-last-of-type(1){display:none}
+
+/* v103: real video thumbnails, visible placeholders */
+.asset-item .video-thumb{position:relative;background:linear-gradient(135deg,#2b2352,#4a3a8f) center/cover no-repeat;color:#fff;display:grid;place-items:center}
+.asset-item .video-thumb i{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.45);color:#fff;font-style:normal;font-size:11px}
+.asset-item .video-thumb.has-frame i{opacity:.9}
+.asset-item .video-thumb b{position:absolute;bottom:3px;inset-inline-end:4px;font-size:9px;line-height:1;background:rgba(0,0,0,.65);color:#fff;padding:2px 5px;border-radius:5px}

@@ -10,7 +10,7 @@ const state = {
   assetDurations: [],
   style: "youtube_short",
   platform: "youtube_short",
-  language: "en",
+  language: "fa",
   duration: 15,
   script: "",
   scriptMode: "ai",
@@ -91,7 +91,7 @@ const copy = {
     descPlaceholder: "محصول، خدمت، وېبپاڼه یا اپلېکېشن تشریح کړئ. کومه ستونزه حل کوي او مهمه ګټه یې څه ده؟",
     ready: "د جوړولو لپاره چمتو", analyze: "د معلوماتو او رسنیو تحلیل روان دی...", script: "اعلاني سناریو جوړېږي...",
     voice: "مسلکي غږ جوړېږي...", render: "ویډیو جوړېږي او رینډر کېږي...", done: "ستاسو اعلان چمتو شو 🎉",
-    missing: "د محصول یا خدمت تشریح ولیکئ.", fallback: "داخلي سناریو چمتو شوه؛ د AI لپاره OpenRouter کلیمه وګورئ.",
+    missing: "د محصول یا خدمت تشریح ولیکئ.", fallback: "داخلي سناریو چمتو شوه؛ د هوش مصنوعی لپاره OpenRouter کلیمه وګورئ.",
     voiceFallback: "آنلاین غږ موجود نه و؛ د براوزر غږ کارول کېږي.", voiceReady: "مسلکي غږ چمتو شو ✓",
     mediaReady: "رسنۍ چمتو شوې", noMedia: "رسنۍ نشته؛ ویډیو د متني کارتونو له لارې جوړېږي.",
     retry: "بیا هڅه", noVoice: "بې له غږه دوام", saved: "فایل د ډاونلوډ لپاره چمتو دی."
@@ -110,8 +110,11 @@ const copy = {
 
 function t(key) { return copy[state.language]?.[key] || copy.fa[key]; }
 function setDir() {
-  document.documentElement.lang = state.language === "en" ? "en" : state.language;
-  document.documentElement.dir = t("dir");
+  // The interface stays Persian / right-to-left no matter which language the ad is written in;
+  // only the typing fields follow the text direction of what is typed.
+  document.documentElement.lang = "fa";
+  document.documentElement.dir = "rtl";
+  ["#brand", "#desc", "#storyDesc", "#customScript", "#scriptEditor"].forEach(s => { const el = document.querySelector(s); if (el) el.setAttribute("dir", "auto"); });
 }
 
 function renderShell() {
@@ -141,7 +144,7 @@ function renderShell() {
         <div class="hero-copy">
           <div class="eyebrow">AI AD STUDIO</div>
           <h1>تبلیغت را <span>حرفه‌ای بساز.</span></h1>
-          <p>محصولت را معرفی کن، رسانه‌ها را اضافه کن و بقیه را به AI بسپار.</p>
+          <p>محصولت را معرفی کن، رسانه‌ها را اضافه کن و بقیه را به هوش مصنوعی بسپار.</p>
           <div class="hero-pills"><span>🎙 گویندگی AI</span><span>✦ سناریوی هوشمند</span><span>▣ خروجی 9:16</span></div>
         </div>
         <div class="hero-art" aria-hidden="true"><div class="hero-phone"><div class="hero-phone-top"></div><div class="hero-play">▶</div><div class="hero-lines"><i></i><i></i><i></i></div></div><div class="glow g1"></div><div class="glow g2"></div></div>
@@ -159,7 +162,7 @@ function renderShell() {
           <div class="section-head"><div><small>مرحله ۱</small><h2>اطلاعات تبلیغ</h2></div><span class="step-state">شروع سریع</span></div>
 
           <input id="brand" type="hidden" value="">
-          <div class="field focus-core"><label>درباره محصول یا خدمات <b>*</b></label><textarea id="desc" placeholder="چه چیزی می‌فروشی یا چه خدمتی ارائه می‌کنی؟ مزیت اصلی، مخاطب و راه ارتباطی را بنویس..."></textarea><div class="hint">اگر توضیحات کوتاه باشد، AI آن را متناسب با زمان ویدئو حرفه‌ای‌تر می‌کند.</div></div>
+          <div class="field focus-core"><label>درباره محصول یا خدمات <b>*</b></label><textarea id="desc" placeholder="چه چیزی می‌فروشی یا چه خدمتی ارائه می‌کنی؟ مزیت اصلی، مخاطب و راه ارتباطی را بنویس..."></textarea><div class="hint">اگر توضیحات کوتاه باشد، هوش مصنوعی آن را متناسب با زمان ویدئو حرفه‌ای‌تر می‌کند.</div></div>
 
           <div class="quick-grid focus-core">
             <div class="field"><label>زبان تبلیغ</label><select id="lang">
@@ -185,7 +188,7 @@ function renderShell() {
                 <button type="button" data-ex="یک دختر و یک پسر در پارک هستند. دختر می‌گوید یادگیری انگلیسی برایش سخت است. پسر اپلیکیشن «زبان‌آموز» را نشان می‌دهد که با بازی و داستان انگلیسی یاد می‌دهد. دختر هیجان‌زده می‌شود و می‌گوید از همین امشب شروع می‌کند.">📚 اپلیکیشن آموزشی</button>
                 <button type="button" data-ex="یک مرد و یک کودک در اتاق نشیمن هستند. کودک می‌پرسد چرا آسمان آبی است. مرد کمی فکر می‌کند و با شوخی جواب می‌دهد. هر دو می‌خندند.">😄 داستان کوتاه</button>
               </div>
-              <div class="hint">شخصیت‌ها (دختر، پسر، مرد، زن، کودک، پدربزرگ، مادربزرگ، نوجوان)، مکان (پارک، کافه، خیابان…) و حال‌وهوا (غروب، شب…) را بنویس. AI کارگردانی می‌کند: گفتگو، احساس، حرکات، نور و دوربین ۳بعدی؛ و هر شخصیت با صدای خودش حرف می‌زند.</div>
+              <div class="hint">شخصیت‌ها (دختر، پسر، مرد، زن، کودک، پدربزرگ، مادربزرگ، نوجوان)، مکان (پارک، کافه، خیابان…) و حال‌وهوا (غروب، شب…) را بنویس. هوش مصنوعی کارگردانی می‌کند: گفتگو، احساس، حرکات، نور و دوربین ۳بعدی؛ و هر شخصیت با صدای خودش حرف می‌زند.</div>
             </div>
             <div class="story3d-opts">
               <div class="opt-title">🎬 تنظیمات سینمایی ۳بعدی <small>Three.js</small></div>
@@ -229,14 +232,14 @@ function renderShell() {
                 <i>🔍</i><span>تحلیل هوشمند ویدئو</span><small>صحنه‌ها، متن‌ها و کارهای دیده‌شده را بررسی می‌کند و سناریو می‌سازد</small><em>ویدئو</em>
               </button>
               <button type="button" class="creation-mode" data-build-mode="manual">
-                <i>✎</i><span>سناریوی اختصاصی من</span><small>متن کامل سناریو را خودت تعیین می‌کنی؛ AI فقط اجرا و رندر می‌کند</small><em>کنترل کامل</em>
+                <i>✎</i><span>سناریوی اختصاصی من</span><small>متن کامل سناریو را خودت تعیین می‌کنی؛ هوش مصنوعی فقط اجرا و رندر می‌کند</small><em>کنترل کامل</em>
               </button>
               <button type="button" class="creation-mode" data-build-mode="hybrid">
-                <i>✦+</i><span>همکاری من + AI</span><small>متن تو حفظ می‌شود و AI آن را حرفه‌ای و متناسب با زمان بازنویسی می‌کند</small><em>هوشمند</em>
+                <i>✦+</i><span>همکاری من + AI</span><small>متن تو حفظ می‌شود و هوش مصنوعی آن را حرفه‌ای و متناسب با زمان بازنویسی می‌کند</small><em>هوشمند</em>
               </button>
             </div>
             <div id="buildModeInfo" class="build-mode-info"><strong>🎬 ساخت حرفه‌ای</strong><span>برای تبلیغاتی که می‌خواهی رسانه‌ها و ویدئوی معرفی با دقت تحلیل شوند.</span></div>
-            <div id="customScriptWrap" class="custom-script-wrap" hidden><textarea id="customScript" placeholder="سناریوی خودت را اینجا بنویس..."></textarea><small>متن تو حفظ می‌شود؛ در حالت همکاری، AI آن را منسجم‌تر و متناسب با زمان و پلتفرم می‌کند.</small></div>
+            <div id="customScriptWrap" class="custom-script-wrap" hidden><textarea id="customScript" placeholder="سناریوی خودت را اینجا بنویس..."></textarea><small>متن تو حفظ می‌شود؛ در حالت همکاری، هوش مصنوعی آن را منسجم‌تر و متناسب با زمان و پلتفرم می‌کند.</small></div>
           </div>
 
           <div class="field focus-studio-only"><div class="platform-title"><label>پلتفرم تبلیغ</label><span id="selectedPlatform">YouTube Shorts · 9:16</span></div><div class="style-grid platform-grid">
@@ -325,6 +328,7 @@ function renderShell() {
   setDir();
 }
 renderShell();
+{ const ls = document.querySelector("#lang"); if (ls) ls.value = state.language; }
 
 function setProgress(percent, title, text) {
   // Stage 01 is a hand-off stage only. Once the conveyor has released, late
@@ -1192,7 +1196,7 @@ async function analyzeUploadedVideo(options = {}) {
             : "Gemini هنوز در حال پردازش است؛ نتیجه سریع‌تر AIهای موازی استفاده می‌شود.");
         }
         const percent = Math.min(74, 68 + Math.round((elapsedMs / 7_000) * 6));
-        if (!parallelScoutResults.length) analysisSetProgress(percent, "تحلیل موازی محتوا", `Gemini + Groq + OpenRouter همزمان در حال تحلیل هستند… (${st === "queued" ? "در صف Gemini" : "پردازش Gemini"})`); else analysisSetProgress(Math.max(74, percent), "همکاری AI", `نتیجه سریع AI آماده شده؛ Gemini و سایر AIها در پس‌زمینه ادامه می‌دهند…`);
+        if (!parallelScoutResults.length) analysisSetProgress(percent, "تحلیل موازی محتوا", `Gemini + Groq + OpenRouter همزمان در حال تحلیل هستند… (${st === "queued" ? "در صف Gemini" : "پردازش Gemini"})`); else analysisSetProgress(Math.max(74, percent), "همکاری AI", `نتیجه سریع هوش مصنوعی آماده شده؛ Gemini و سایر AIها در پس‌زمینه ادامه می‌دهند…`);
         if (poll === 1 || poll % 8 === 0) log(`تحلیل موازی هنوز در حال انجام است؛ Gemini ${st === "queued" ? "در صف" : "در حال پردازش"}.`, "info");
       }
       throw new Error("Gemini در زمان کوتاه نتیجه نداد؛ نتیجه سریع‌تر AIهای موازی استفاده می‌شود.");
@@ -1240,7 +1244,7 @@ async function analyzeUploadedVideo(options = {}) {
       log(`⚠️ مسیر Gemini در این نوبت نتیجه نداد؛ AIهای دیگر و خط تولید ادامه می‌دهند. ${String(error?.message || error)}`, "warning");
       return null;
     });
-    log("🚀 هر سه مسیر تحلیل همزمان شروع شدند: Gemini + Groq + OpenRouter. خط تولید منتظر هیچ AI منفردی نمی‌ماند.", "info");
+    log("🚀 هر سه مسیر تحلیل همزمان شروع شدند: Gemini + Groq + OpenRouter. خط تولید منتظر هیچ هوش مصنوعی منفردی نمی‌ماند.", "info");
 
     resultPayload = await Promise.any([
       geminiLane.then(x => x || Promise.reject(new Error("Gemini lane unavailable"))),
@@ -1249,7 +1253,7 @@ async function analyzeUploadedVideo(options = {}) {
     completed = Boolean(resultPayload?.analysis);
     if (completed) {
       pipelineReleased = true;
-      log(`⚡ اولین تحلیل معتبر آماده شد: ${resultPayload.provider || resultPayload.model || "Gemini"}. ادامه تولید بدون انتظار برای AI کندتر انجام می‌شود.`, "success");
+      log(`⚡ اولین تحلیل معتبر آماده شد: ${resultPayload.provider || resultPayload.model || "Gemini"}. ادامه تولید بدون انتظار برای هوش مصنوعی کندتر انجام می‌شود.`, "success");
     }
 
     // If every visual provider failed, this is a degraded-but-valid hand-off,
@@ -1281,7 +1285,7 @@ async function analyzeUploadedVideo(options = {}) {
       return mergeAiAnalyses(resultPayload, late);
     }).catch(() => coordinatedResult || resultPayload.analysis);
     if (coordinatedResult?.coordinated) {
-      log(`هماهنگی AI کامل شد: ${coordinatedResult.providers.length} موتور در زمینه مشترک استفاده شدند (${coordinatedResult.providers.join(" + ")}).`, "success");
+      log(`هماهنگی هوش مصنوعی کامل شد: ${coordinatedResult.providers.length} موتور در زمینه مشترک استفاده شدند (${coordinatedResult.providers.join(" + ")}).`, "success");
     }
     // HARD UI OWNERSHIP: from the moment a visual-AI result is handed off,
     // this function is background work only. It must NEVER write 92% (or any
@@ -1360,16 +1364,45 @@ function fallbackScript(brand, desc) {
   return t;
 }
 
+const thumbCache = new WeakMap();
+// real first-frame thumbnail for a video file (cached); resolves null when the browser cannot decode it
+function makeVideoThumb(file) {
+  if (thumbCache.has(file)) return thumbCache.get(file);
+  const p = new Promise(res => {
+    const v = document.createElement("video"), u = URL.createObjectURL(file);
+    v.muted = true; v.playsInline = true; v.preload = "metadata"; v.src = u;
+    let finished = false; const done = val => { if (finished) return; finished = true; clearTimeout(timer); URL.revokeObjectURL(u); res(val); };
+    const timer = setTimeout(() => done(null), 9000);
+    v.onerror = () => done(null);
+    v.onloadedmetadata = () => { try { v.currentTime = Math.min(0.5, (v.duration || 1) / 4); } catch (_) {} };
+    v.onseeked = () => {
+      try {
+        const s = Math.min(1, 280 / Math.max(v.videoWidth || 1, v.videoHeight || 1)), c = document.createElement("canvas");
+        c.width = Math.max(2, Math.round(v.videoWidth * s)); c.height = Math.max(2, Math.round(v.videoHeight * s));
+        c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+        done({ url: c.toDataURL("image/jpeg", 0.72), dur: v.duration });
+      } catch (_) { done(null); }
+    };
+  });
+  thumbCache.set(file, p); return p;
+}
+const fmtClock = s => { s = Math.max(0, Math.round(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
 function assetPreview() {
   const wrap = $("#assets"); wrap.innerHTML = "";
   if (!state.assets.length) { wrap.innerHTML = `<span class="asset-empty">هنوز فایلی اضافه نشده</span>`; return; }
   state.assets.forEach((f, i) => {
     const item = document.createElement("div"); item.className = "asset-item";
-    if (f.type.startsWith("image/")) {
-      const img = document.createElement("img"); img.src = URL.createObjectURL(f); item.appendChild(img);
-    } else { item.innerHTML = `<div class="video-thumb">▶</div>`; }
+    const isVid = isVideoFile(f);
+    if (!isVid) {
+      const img = document.createElement("img"); img.alt = `تصویر ${i + 1}`; img.src = URL.createObjectURL(f); img.onload = () => URL.revokeObjectURL(img.src); item.appendChild(img);
+    } else {
+      item.innerHTML = `<div class="video-thumb"><i>▶</i></div>`;
+      const box = item.querySelector(".video-thumb");
+      makeVideoThumb(f).then(r => { if (!r || !box.isConnected) return; box.style.backgroundImage = `url(${r.url})`; box.classList.add("has-frame"); if (r.dur) box.insertAdjacentHTML("beforeend", `<b>${fmtClock(r.dur)}</b>`); });
+    }
     item.insertAdjacentHTML("beforeend", `<span>${i + 1}</span><button type="button" aria-label="حذف">×</button>`);
-    if (f.type.startsWith("image/")) {
+    if (!isVid) {
       const timing = document.createElement("label");
       timing.className = "asset-duration";
       timing.innerHTML = `مدت نمایش <input type="number" min="1" max="600" step="1" value="${state.assetDurations[i] || 5}" aria-label="مدت نمایش عکس به ثانیه"> ثانیه`;
@@ -1380,19 +1413,22 @@ function assetPreview() {
       });
       item.appendChild(timing);
     }
-    item.querySelector("button").onclick = () => { state.assets.splice(i, 1); state.assetDurations.splice(i, 1); assetPreview(); };
+    item.querySelector("button").onclick = () => { state.assets.splice(i, 1); state.assetDurations.splice(i, 1); state.videoAnalysis = null; assetPreview(); updateVideoAnalysisUI(); };
     wrap.appendChild(item);
   });
 }
 
 $("#files").onchange = e => {
-  state.assets = [...e.target.files];
-  state.assetDurations = state.assets.map(f => f.type.startsWith("image/") ? 5 : 0);
+  // adding files again APPENDS (the old behaviour silently replaced everything chosen before)
+  const keyOf = f => `${f.name}|${f.size}|${f.lastModified}`, have = new Set(state.assets.map(keyOf));
+  let added = 0;
+  [...e.target.files].forEach(f => { if (have.has(keyOf(f))) return; have.add(keyOf(f)); state.assets.push(f); state.assetDurations.push(isVideoFile(f) ? 0 : 5); added++; });
+  e.target.value = "";
   state.videoAnalysis = null;
   assetPreview();
   renderVideoLibrary();
   updateVideoAnalysisUI();
-  log(`${state.assets.length} فایل انتخاب شد؛ فرمت هر فایل هنگام ساخت به‌صورت خودکار بررسی و در صورت نیاز تبدیل می‌شود.`, "success");
+  log(`${added} فایل اضافه شد (در مجموع ${state.assets.length})؛ فرمت هر فایل هنگام ساخت به‌صورت خودکار بررسی و در صورت نیاز تبدیل می‌شود.`, "success");
 };
 
 $("#videoAnalysisBtn").onclick = async () => {
@@ -1422,8 +1458,8 @@ function updateBuildModeUI() {
     pro: { title: "🎬 ساخت حرفه‌ای", summary: "برای تبلیغاتی که می‌خواهی رسانه‌ها و ویدئوی معرفی با دقت تحلیل شوند.", selected: "حرفه‌ای · تحلیل + AI", button: "✦ ساخت تبلیغ حرفه‌ای" },
     fast: { title: "⚡ ساخت سریع", summary: "تحلیل عمیق ویدئو حذف می‌شود تا سریع‌تر به سناریو، گویندگی و خروجی برسی.", selected: "سریع · کمترین انتظار", button: "⚡ ساخت سریع تبلیغ" },
     video: { title: "🔍 تحلیل هوشمند ویدئو", summary: "ویدئوی معرفی با Gemini بررسی می‌شود و سناریو بر اساس صحنه‌ها و قابلیت‌های واقعی ساخته می‌شود.", selected: "ویدئو · تحلیل Gemini", button: "🔍 تحلیل و ساخت تبلیغ" },
-    manual: { title: "✎ سناریوی اختصاصی من", summary: "سناریو کاملاً از متن تو می‌آید؛ هیچ بازنویسی AI روی متن اصلی انجام نمی‌شود.", selected: "اختصاصی · کنترل کامل", button: "✎ ساخت از سناریوی من" },
-    hybrid: { title: "✦+ همکاری من + AI", summary: "پیش‌نویس تو حفظ می‌شود و AI آن را حرفه‌ای، منسجم و متناسب با زمان و پلتفرم می‌کند.", selected: "همکاری · تو + AI", button: "✦+ پرداخت سناریو با AI" }
+    manual: { title: "✎ سناریوی اختصاصی من", summary: "سناریو کاملاً از متن تو می‌آید؛ هیچ بازنویسی هوش مصنوعی روی متن اصلی انجام نمی‌شود.", selected: "اختصاصی · کنترل کامل", button: "✎ ساخت از سناریوی من" },
+    hybrid: { title: "✦+ همکاری من + AI", summary: "پیش‌نویس تو حفظ می‌شود و هوش مصنوعی آن را حرفه‌ای، منسجم و متناسب با زمان و پلتفرم می‌کند.", selected: "همکاری · تو + AI", button: "✦+ پرداخت سناریو با AI" }
   }[state.buildMode] || null;
   if (!meta) return;
   const selected = $("#selectedBuildMode");
@@ -1550,7 +1586,7 @@ function bindWorkspaceNavigation() {
   const root = $(".mobile-workspace");
   const items = $$(".workspace-nav-item[data-focus]");
   if (!root || !items.length) return;
-  const setFocus = (focus) => {
+  const setFocus = (focus, scroll = true) => {
     root.classList.remove("focus-studio", "focus-analysis", "focus-script", "focus-library");
     root.classList.add(`focus-${focus}`);
     items.forEach(btn => {
@@ -1569,13 +1605,13 @@ function bindWorkspaceNavigation() {
       $$(".workspace-panel[data-workspace]").forEach(x => { x.hidden = x.dataset.workspace !== "preview"; });
     }
     const target = focus === "library" ? $(".library") : $(".setup");
-    if (target) setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+    if (scroll && target) setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
   };
   items.forEach(btn => {
     btn.type = "button";
     btn.onclick = (event) => { event.preventDefault(); event.stopPropagation(); setFocus(btn.dataset.focus); };
   });
-  setFocus("studio");
+  setFocus("studio", false);
 }
 
 
@@ -1753,7 +1789,7 @@ $("#scriptBtn").onclick = async () => {
     // Stage 01 is now genuinely complete before stage 02 becomes active.
     state.conveyorReleased = true;
     setStage(0, "done");
-    setStage(1); setProgress(22, "سناریو", state.scriptMode === "manual" ? "سناریوی اختصاصی تو آماده می‌شود." : state.scriptMode === "hybrid" ? "AI سناریوی تو را حرفه‌ای‌تر و منسجم‌تر می‌کند؛ AI منتظر می‌ماند تا متن واقعی آماده شود." : "AI توضیحاتت را اصلاح می‌کند و فقط همان مطلب را به متن گویندگی تبدیل می‌کند.");
+    setStage(1); setProgress(22, "سناریو", state.scriptMode === "manual" ? "سناریوی اختصاصی تو آماده می‌شود." : state.scriptMode === "hybrid" ? "AI سناریوی تو را حرفه‌ای‌تر و منسجم‌تر می‌کند؛ هوش مصنوعی منتظر می‌ماند تا متن واقعی آماده شود." : "AI توضیحاتت را اصلاح می‌کند و فقط همان مطلب را به متن گویندگی تبدیل می‌کند.");
     let j;
     let productionPlanPromise = null;
     if (state.scriptMode === "manual") {
@@ -1780,7 +1816,7 @@ $("#scriptBtn").onclick = async () => {
 
       let contextualPoolPromise = null;
       try {
-        log("🚀 چند AI همزمان روی سناریو کار می‌کنند؛ اولین پاسخ معتبر استفاده می‌شود.", "info");
+        log("🚀 چند هوش مصنوعی همزمان روی سناریو کار می‌کنند؛ اولین پاسخ معتبر استفاده می‌شود.", "info");
         contextualPoolPromise = api("/api/ai/work-pool", {
           brand, description: desc, customScript: state.scriptMode === "hybrid" ? customScript : "",
           scriptMode: state.scriptMode, language: state.language, duration: state.duration, auto: state.durationAuto,
@@ -1808,7 +1844,7 @@ $("#scriptBtn").onclick = async () => {
             log(`✓ سناریو از روی توضیحات تو و بدون افزودن محتوای اضافه آماده شد (${handoff.provider || "AI"}).`, "success");
           } else {
             j = { script: fallbackScript(brand, desc), fallback: true, provider: "description" };
-            log("هیچ AI به‌موقع پاسخ نداد؛ همان توضیحات خودت (پاک‌سازی‌شده و بدون افزودهٔ اضافه) گویندگی می‌شود.", "info");
+            log("هیچ هوش مصنوعی به‌موقع پاسخ نداد؛ همان توضیحات خودت (پاک‌سازی‌شده و بدون افزودهٔ اضافه) گویندگی می‌شود.", "info");
           }
         }
       } catch (poolError) {
@@ -1826,7 +1862,7 @@ $("#scriptBtn").onclick = async () => {
     const expectedWords = targetWordsForDuration(state.duration);
     const actualWords = state.script.trim().split(/\s+/).filter(Boolean).length;
     if (state.durationAuto) log(`${actualWords} کلمه؛ طول ویدئو به‌اندازهٔ همین متن تنظیم می‌شود.`, "success"); else log(`${actualWords} کلمه برای ویدئوی ${Math.round(state.duration / 60) >= 1 ? `${Math.round(state.duration / 60)} دقیقه` : `${state.duration} ثانیه`} آماده شد؛ هدف تقریبی ${expectedWords} کلمه است.`, actualWords >= Math.round(expectedWords * 0.72) ? "success" : "info");
-    log(state.scriptMode === "manual" ? "سناریوی اختصاصی آماده شد." : state.scriptMode === "hybrid" ? "سناریو با همکاری کاربر و AI آماده شد." : (j.fallback ? t("fallback") : "سناریوی هوشمند با موفقیت دریافت شد."), j.fallback ? "info" : "success");
+    log(state.scriptMode === "manual" ? "سناریوی اختصاصی آماده شد." : state.scriptMode === "hybrid" ? "سناریو با همکاری کاربر و هوش مصنوعی آماده شد." : (j.fallback ? t("fallback") : "سناریوی هوشمند با موفقیت دریافت شد."), j.fallback ? "info" : "success");
 
     // While ElevenLabs is speaking, the visual/QA specialists keep working.
     productionPlanPromise = api("/api/ai/work-pool", {
@@ -1846,13 +1882,13 @@ $("#scriptBtn").onclick = async () => {
     });
 
     setStage(1, "done");
-    setProgress(40, "سناریو آماده", "سناریو تأیید شد؛ بدون انتظار برای AI دیگر وارد گویندگی می‌شویم.");
+    setProgress(40, "سناریو آماده", "سناریو تأیید شد؛ بدون انتظار برای هوش مصنوعی دیگر وارد گویندگی می‌شویم.");
     log("مرحله سناریو با موفقیت کامل شد و تیک خورد.", "success");
 
     const animPromise = state.buildMode === "animation" ? prepareAnimation() : null;
     setStage(2);
     const stopVoiceProgress = animateProgress(42, 50, 120000, "گویندگی", t("voice"));
-    log("مرحله گویندگی شروع شد؛ در حال دریافت صدای AI از ElevenLabs...");
+    log("مرحله گویندگی شروع شد؛ در حال دریافت صدای هوش مصنوعی از ElevenLabs...");
     const voice = await getVoice();
     stopVoiceProgress();
     if (!voice) {
@@ -1864,12 +1900,12 @@ $("#scriptBtn").onclick = async () => {
       log("ویدئو بدون گویندگی ساخته نمی‌شود تا خروجی بی‌صدا تحویل نشود.", "error");
       return;
     }
-    setStage(2, "done"); setProgress(52, "گویندگی آماده", state.voiceMode === "elevenlabs" ? t("voiceReady") : "گویندگی با مسیر پشتیبان AI آماده شد؛ تولید ویدئو ادامه دارد."); log(state.voiceMode === "elevenlabs" ? t("voiceReady") : "گویندگی با مسیر پشتیبان AI آماده شد و خط تولید ادامه پیدا می‌کند.", "success");
+    setStage(2, "done"); setProgress(52, "گویندگی آماده", state.voiceMode === "elevenlabs" ? t("voiceReady") : "گویندگی با مسیر پشتیبان هوش مصنوعی آماده شد؛ تولید ویدئو ادامه دارد."); log(state.voiceMode === "elevenlabs" ? t("voiceReady") : "گویندگی با مسیر پشتیبان هوش مصنوعی آماده شد و خط تولید ادامه پیدا می‌کند.", "success");
 
     setStage(3); setProgress(55, "صحنه‌ها", "رسانه‌ها، متن و رنگ برند برای ویدئو چیده می‌شوند..."); log("مرحله صحنه‌ها شروع شد؛ نتیجه AIهای همکار در صورت آماده‌بودن ادغام می‌شود.");
     if (animPromise) { setProgress(57, "صحنه‌ها", "AI صحنه‌ها و تصاویر انیمیشن را آماده می‌کند..."); await animPromise; }
     if (productionPlanPromise) await Promise.race([productionPlanPromise, wait(800)]);
-    if (state.aiProductionPlan?.scenes?.length) log(`برنامه مشترک AI برای ${state.aiProductionPlan.scenes.length} صحنه آماده شد و در رندر استفاده می‌شود.`, "success");
+    if (state.aiProductionPlan?.scenes?.length) log(`برنامه مشترک هوش مصنوعی برای ${state.aiProductionPlan.scenes.length} صحنه آماده شد و در رندر استفاده می‌شود.`, "success");
     await wait(350); setStage(3, "done");
     setProgress(62, "صحنه‌ها آماده", "سناریو، گویندگی و صحنه‌بندی کامل شد؛ آماده رندر نهایی.");
     // FINAL HANDOFF: rendering is now part of the same one-click conveyor.
@@ -2092,7 +2128,7 @@ $("#clearLog").onclick = () => { $("#log").innerHTML = `<div class="log-line mut
 $("#editScript").onclick = () => { $("#scriptEditor").disabled = false; $("#scriptEditor").focus(); $("#scriptEditor").classList.add("editing"); log("سناریو قابل ویرایش است؛ بعد از ویرایش می‌توانی دوباره رندر کنی."); };
 $("#scriptMore").onclick = () => { const box = $("#scriptEditor"); const details = $(".script-details"); details.open = true; box.classList.toggle("expanded"); $("#scriptMore").textContent = box.classList.contains("expanded") ? "کمتر" : "بیشتر"; if (box.classList.contains("expanded")) { box.style.height = "auto"; box.style.height = `${Math.max(180, box.scrollHeight)}px`; } else box.style.height = "82px"; };
 $("#scriptEditor").oninput = e => { if (e.target.classList.contains("expanded")) { e.target.style.height = "auto"; e.target.style.height = `${e.target.scrollHeight}px`; } state.script = e.target.value; state.voiceBlob = null; state.generated = false; state.storyboard = null; state.sceneImages = []; $("#renderBtn").disabled = true; updateScriptMeta(state.script, "ویرایش کاربر"); log("متن سناریو تغییر کرد؛ برای جلوگیری از صدای قدیمی، گویندگی باید دوباره ساخته شود.", "info"); };
-$("#helpBtn").onclick = () => alert("۱) اطلاعات محصول را وارد کن\n۲) عکس/ویدئو اضافه کن\n۳) ساخت تبلیغ با AI را بزن\n۴) پس از آماده‌شدن سناریو و صدا، ساخت ویدئو را بزن\n۵) در پایان دانلود کن.");
+$("#helpBtn").onclick = () => alert("۱) اطلاعات محصول را وارد کن\n۲) عکس/ویدئو اضافه کن\n۳) ساخت تبلیغ با هوش مصنوعی را بزن\n۴) پس از آماده‌شدن سناریو و صدا، ساخت ویدئو را بزن\n۵) در پایان دانلود کن.");
 
 function targetWordsForDuration(seconds) {
   const sec = Math.max(15, Number(seconds) || 15);
@@ -2289,12 +2325,12 @@ async function runStoryPipeline() {
       const res = await api("/api/story-script", { scenario: desc, language: state.language, mood: state.storyMood, camera: state.storyCamera, hijab: state.hijab }, 70000);
       story = normalizeStory(res?.story);
       if (story) log(`گفتگو آماده شد (${res?.provider || "AI"}): ${story.characters.length} شخصیت، ${story.scenes.reduce((n, s2) => n + s2.lines.length, 0)} دیالوگ.`, "success");
-      else log("خروجی AI برای ساخت گفتگو کامل نبود.", "info");
+      else log("خروجی هوش مصنوعی برای ساخت گفتگو کامل نبود.", "info");
     } catch (e) { log(`AI گفتگو را نساخت (${String(e?.message || e).slice(0, 90)}).`, "info"); }
     if (!story) {
       story = buildLocalStory(desc);
       if (!story) throw new Error("از سناریو شخصیت و گفتگو ساخته نشد. شخصیت‌ها (مثلاً دختر و پسر) و ماجرا را کامل‌تر بنویس.");
-      log("گفتگوی ساده از روی متن خودت ساخته شد؛ برای گفتگوی طبیعی‌تر، سرویس AI متن را فعال کن.", "info");
+      log("گفتگوی ساده از روی متن خودت ساخته شد؛ برای گفتگوی طبیعی‌تر، سرویس هوش مصنوعی متن را فعال کن.", "info");
     }
     setProgress(36, "گفتگو", `${story.characters.map(c => ROLE_LABEL[c.type]).join("، ")} در ${story.scenes.length} صحنه`);
     state.story = story;
@@ -2365,16 +2401,16 @@ async function prepareAnimation() {
     const res = await api("/api/storyboard", { script, language: state.language, style: state.animStyle, description: $("#desc")?.value.trim() || "" }, 50000);
     sb = normalizeStoryboard(res?.storyboard, script);
     if (sb) log(`استوری‌بورد AI (${res?.provider || "AI"}) آماده شد: ${sb.scenes.length} صحنه.`, "success");
-    else log("استوری‌بورد AI با متن هماهنگ نبود؛ طراح صحنهٔ داخلی استفاده شد.", "info");
+    else log("استوری‌بورد هوش مصنوعی با متن هماهنگ نبود؛ طراح صحنهٔ داخلی استفاده شد.", "info");
   } catch (e) {
-    log("استوری‌بورد AI در دسترس نبود؛ طراح صحنهٔ داخلی استفاده شد.", "info");
+    log("استوری‌بورد هوش مصنوعی در دسترس نبود؛ طراح صحنهٔ داخلی استفاده شد.", "info");
   }
   if (!sb) sb = buildLocalStoryboard(script);
   enrichStoryboard(sb, $("#desc")?.value || "");
   state.storyboard = sb;
   state.sceneImages = [];
   if (state.aiImages && state.imageAI !== false) {
-    try { await generateSceneImages(sb); } catch (e) { log("ساخت تصاویر AI کامل نشد؛ با طراحی متحرک ادامه می‌دهیم.", "info"); }
+    try { await generateSceneImages(sb); } catch (e) { log("ساخت تصاویر هوش مصنوعی کامل نشد؛ با طراحی متحرک ادامه می‌دهیم.", "info"); }
   }
   return sb;
 }
@@ -2411,7 +2447,7 @@ async function generateSceneImages(sb) {
   };
   await Promise.race([Promise.all([worker(), worker()]), wait(80000)]);
   stop = true;
-  if (done) log(`${done} تصویر AI آماده شد.`, "success");
+  if (done) log(`${done} تصویر هوش مصنوعی آماده شد.`, "success");
 }
 
 // Records the uploaded video exactly as it is (native decoder -> MediaRecorder) with the narration mixed in.
@@ -2435,7 +2471,7 @@ async function recordRawNative(el, voiceSource, dest, totalMs, videoBps) {
 }
 
 async function renderVideo(voiceBlob) {
-  if (!voiceBlob || !voiceBlob.size) throw new Error("گویندگی صوتی آماده نیست؛ ابتدا گویندگی AI را با موفقیت بساز.");
+  if (!voiceBlob || !voiceBlob.size) throw new Error("گویندگی صوتی آماده نیست؛ ابتدا گویندگی هوش مصنوعی را با موفقیت بساز.");
   const animMode = state.buildMode === "animation";
   const storyMode = (state.buildMode === "story" || state.buildMode === "real") && !!state.story && !!state.storyTl;
   const ratio = outputRatio(state.platform);
