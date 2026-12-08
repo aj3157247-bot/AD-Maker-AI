@@ -3226,7 +3226,7 @@ function fileToDataUrl(file) {
 function ttsFailureSummary(raw) {
   if (!/(elevenlabs|gemini-tts|openrouter-tts|cloudflare-tts|openai-tts|edge-tts)\s*:/i.test(raw) && !/سرویس گویندگی/.test(raw)) return null;
   const out = [], seg = n => (new RegExp(n + "\\s*:([^|]*)", "i").exec(raw) || [, ""])[1];
-  const ed = seg("edge-tts"); if (ed) out.push("• Edge TTS (رایگان): پاسخ نداد؛ معمولاً موقتی است، دوباره امتحان کن.");
+  const ed = seg("edge-tts"); if (ed) out.push(`• Edge TTS (رایگان): پاسخ نداد [${ed.replace(/\s+/g, " ").trim().slice(0, 80)}]`);
   const el = seg("elevenlabs"); if (/quota|credits|401|402|429/i.test(el)) { const mm = /You have (\d+) credits remaining, while (\d+) credits are required/i.exec(el); out.push(`• ElevenLabs: اعتبار تمام شده${mm ? ` (${mm[1]} اعتبار مانده، ${mm[2]} لازم است)` : ""}.`); } else if (el) out.push("• ElevenLabs: پاسخ نداد.");
   const ge = seg("gemini-tts"); if (ge) out.push(/429|rate/i.test(ge) ? "• Gemini: سقف رایگان امروز پر شده است." : "• Gemini: پاسخ نداد.");
   const orr = seg("openrouter-tts"); if (orr) out.push(/402|credit/i.test(orr) ? "• OpenRouter: اعتبار کافی ندارد." : "• OpenRouter: پاسخ نداد.");
