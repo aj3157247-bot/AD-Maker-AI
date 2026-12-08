@@ -1088,6 +1088,14 @@ async function tts(request, env) {
       errors.push({ provider: 'elevenlabs', status: 503, code: 'missing_api_key', detail: 'ELEVENLABS_API_KEY is not configured.' });
     }
 
+    // 1b) OpenAI TTS (cheap, multilingual incl. Persian). Active when OPENAI_API_KEY is set; used right after ElevenLabs.
+    if (env.OPENAI_API_KEY) {
+      const roleBase = ({ grandpa: 'man', grandma: 'woman', teenboy: 'boy', teengirl: 'girl' })[String(b.role || '').toLowerCase()] || String(b.role || '').toLowerCase();
+      const result = await openAiTtsFallback(env, text, language, roleBase, String(b.role || ''), String(b.emotion || 'neutral'));
+      if (result.ok) return json(result.data);
+      errors.push({ provider: 'openai-tts', status: result.status || 502, code: result.code || 'openai_tts_failed', detail: result.detail || '' });
+    }
+
     // 2) Gemini 3.8 Flash-Lite TTS: multilingual fallback using the existing
     // GEMINI_API_KEY. It explicitly supports Persian (Afghanistan) and Southern
     // Pashto, and returns standard WAV audio.
@@ -1108,9 +1116,10 @@ async function tts(request, env) {
     // 4) Cloudflare Workers AI last resort. This uses the existing AI binding;
     // no additional secret is required. If the selected language is unsupported,
     // the provider simply fails and the detailed provider list is returned.
-    if (env.AI) {
+    if (env.AI && !CF_TTS_DEAD) {
       const result = await cloudflareTtsFallback(env.AI, text, language);
       if (result.ok) return json(result.data);
+      if (result.status === 410 || /deprecated/i.test(String(result.detail || ''))) CF_TTS_DEAD = true; // retired model: do not call it again in this isolate
       errors.push({ provider: 'cloudflare-tts', status: result.status || 502, code: result.code || 'cloudflare_tts_failed', detail: result.detail || '' });
     }
 
@@ -1128,6 +1137,33 @@ async function tts(request, env) {
   } catch (e) {
     return json({ audio: null, fallback: true, error: 'tts_server_error', detail: String(e?.message || e) }, 500);
   }
+}
+
+let CF_TTS_DEAD = false;
+const OPENAI_VOICES = { man: 'onyx', grandpa: 'onyx', woman: 'nova', grandma: 'shimmer', boy: 'echo', teenboy: 'echo', girl: 'shimmer', teengirl: 'nova', child: 'shimmer' };
+const OPENAI_SPEED = { man: 0.98, grandpa: 0.9, woman: 1, grandma: 0.94, boy: 1.05, teenboy: 1, girl: 1.06, teengirl: 1.02, child: 1.12 };
+async function openAiTtsFallback(env, text, language, role, rawRole, emotion) {
+  try {
+    const langName = { fa: 'Persian (Farsi)', en: 'English', ar: 'Arabic', tr: 'Turkish', ur: 'Urdu', hi: 'Hindi', ps: 'Pashto', ru: 'Russian', es: 'Spanish', fr: 'French', de: 'German', id: 'Indonesian', uz: 'Uzbek' }[language] || 'the language of the text';
+    const roleDesc = ({ man: 'a man', woman: 'a woman', boy: 'a boy', girl: 'a girl', child: 'a small child', grandpa: 'an elderly grandfather', grandma: 'an elderly grandmother', teenboy: 'a teenage boy', teengirl: 'a teenage girl' })[rawRole] || ({ man: 'a man', woman: 'a woman', boy: 'a boy', girl: 'a girl', child: 'a small child' })[role] || 'a narrator';
+    const voice = OPENAI_VOICES[rawRole] || OPENAI_VOICES[role] || 'alloy', speed = OPENAI_SPEED[rawRole] || OPENAI_SPEED[role] || 1;
+    const models = [env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts', 'tts-1'].filter((m, i, a) => a.indexOf(m) === i);
+    let lastErr = null;
+    for (const model of models) {
+      const parts = [];
+      let failed = false;
+      for (const chunk of splitTtsText(text, 3500)) {
+        const body = { model, voice, input: chunk, response_format: 'mp3', speed };
+        if (model.startsWith('gpt-4o')) body.instructions = `Speak in ${langName}, naturally and expressively, as ${roleDesc} in a ${emotion || 'neutral'} mood. Clear pronunciation, conversational pace.`;
+        const r = await fetch('https://api.openai.com/v1/audio/speech', { method: 'POST', headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!r.ok) { lastErr = { status: r.status, detail: (await r.text().catch(() => '')).slice(0, 200) }; failed = true; break; }
+        parts.push(arrayBufferToBase64(await r.arrayBuffer()));
+      }
+      if (!failed && parts.length) return { ok: true, data: { audio: parts.length === 1 ? parts[0] : null, audioParts: parts.length > 1 ? parts : undefined, mime: 'audio/mpeg', fallback: true, provider: 'openai-tts', model, voice, chunks: parts.length, characters: text.length } };
+      if (lastErr && [401, 402, 429].includes(lastErr.status)) break; // key/quota problem: another model will not help
+    }
+    return { ok: false, status: lastErr?.status || 502, code: 'openai_tts_http_error', detail: lastErr?.detail || 'OpenAI TTS failed' };
+  } catch (e) { return { ok: false, status: 503, code: 'openai_tts_exception', detail: String(e?.message || e) }; }
 }
 
 async function geminiTtsFallback(apiKey, text, language, role = '') {
