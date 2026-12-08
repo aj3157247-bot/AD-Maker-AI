@@ -1955,7 +1955,7 @@ $("#scriptBtn").onclick = async () => {
 
 async function getVoice() {
   if ($("#voiceState")) $("#voiceState").textContent = "در حال ساخت";
-  if ($("#voiceDetail")) $("#voiceDetail").textContent = "در حال اتصال به ElevenLabs…";
+  if ($("#voiceDetail")) $("#voiceDetail").textContent = "در حال اتصال به سرویس گویندگی…";
   state.voiceBlob = null;
   state.voiceMode = "none";
 
@@ -2017,9 +2017,10 @@ async function getVoice() {
     if (blob?.size) {
       state.voiceBlob = blob;
       state.voiceMode = j.provider || "tts-fallback";
-      if ($("#voiceState")) $("#voiceState").textContent = j.provider === "elevenlabs" ? "گویندگی AI" : "گویندگی پشتیبان AI";
+      if ($("#voiceState")) $("#voiceState").textContent = (j.provider === "elevenlabs" || j.provider === "edge-tts") ? "گویندگی AI" : "گویندگی پشتیبان AI";
       const providerName = j.provider === "elevenlabs"
         ? (j.model === "eleven_v3" ? "Eleven v3" : j.model === "eleven_flash_v2_5" ? "Eleven Flash v2.5" : "ElevenLabs")
+        : j.provider === "edge-tts" ? "Edge TTS (رایگان)"
         : j.provider === "gemini-tts" ? "Gemini 3.8 Flash-Lite TTS"
         : j.provider === "openrouter-tts" ? "OpenRouter · Gemini TTS"
         : j.provider === "cloudflare-tts" ? "Cloudflare AI · MeloTTS"
@@ -2221,7 +2222,7 @@ async function fetchLineAudio(text, role, extra = {}) {
   else if (j.audioParts?.length) blob = await mergeAudioParts(j.audioParts, j.mime || "audio/mpeg");
   if (!blob?.size) throw new Error(j?.detail || "صدای این دیالوگ ساخته نشد.");
   await decodeAudioSafe(await blob.arrayBuffer()); // a line that cannot be decoded must fail HERE so it is retried, not later in the mix
-  if (/eleven|openai/i.test(j.provider || "")) ttsCachePut(ck, { blob, provider: j.provider || "", voice: j.voice || "", t: Date.now() });
+  if (/eleven|openai|edge/i.test(j.provider || "")) ttsCachePut(ck, { blob, provider: j.provider || "", voice: j.voice || "", t: Date.now() });
   return { blob, provider: j.provider || "", voice: j.voice || "" };
 }
 
@@ -2250,7 +2251,7 @@ async function synthesizeStoryVoices(story) {
   await Promise.all([worker(), worker()]);
   if (fatal) throw fatal;
   const used = new Set(out.map(r => r.voice).filter(Boolean));
-  if (out.some(r => !/eleven/i.test(r.provider))) log("ElevenLabs در دسترس نبود (احتمالاً اعتبار تمام شده)؛ از صدای جایگزین استفاده شد. جنسیت و کیفیت صدا ممکن است کامل نباشد؛ برای بهترین نتیجه اعتبار ElevenLabs را شارژ کن.", "info");
+  if (out.some(r => !/eleven|edge/i.test(r.provider))) log("ElevenLabs در دسترس نبود (احتمالاً اعتبار تمام شده)؛ از صدای جایگزین استفاده شد. جنسیت و کیفیت صدا ممکن است کامل نباشد؛ برای بهترین نتیجه اعتبار ElevenLabs را شارژ کن.", "info");
   const byChar = {};
   out.forEach(r => { byChar[r.charId] = r.voice || r.provider; });
   log("صدای هر شخصیت: " + Object.entries(byChar).map(([id, v]) => `${charOf(id)?.name || id} (${ROLE_LABEL[charOf(id)?.type] || ""}) ← ${v}`).join(" · "));
@@ -3223,8 +3224,9 @@ function fileToDataUrl(file) {
 
 // turns the long provider dump into a short Persian explanation with the way out
 function ttsFailureSummary(raw) {
-  if (!/(elevenlabs|gemini-tts|openrouter-tts|cloudflare-tts|openai-tts)\s*:/i.test(raw) && !/سرویس گویندگی/.test(raw)) return null;
+  if (!/(elevenlabs|gemini-tts|openrouter-tts|cloudflare-tts|openai-tts|edge-tts)\s*:/i.test(raw) && !/سرویس گویندگی/.test(raw)) return null;
   const out = [], seg = n => (new RegExp(n + "\\s*:([^|]*)", "i").exec(raw) || [, ""])[1];
+  const ed = seg("edge-tts"); if (ed) out.push("• Edge TTS (رایگان): پاسخ نداد؛ معمولاً موقتی است، دوباره امتحان کن.");
   const el = seg("elevenlabs"); if (/quota|credits|401|402|429/i.test(el)) { const mm = /You have (\d+) credits remaining, while (\d+) credits are required/i.exec(el); out.push(`• ElevenLabs: اعتبار تمام شده${mm ? ` (${mm[1]} اعتبار مانده، ${mm[2]} لازم است)` : ""}.`); } else if (el) out.push("• ElevenLabs: پاسخ نداد.");
   const ge = seg("gemini-tts"); if (ge) out.push(/429|rate/i.test(ge) ? "• Gemini: سقف رایگان امروز پر شده است." : "• Gemini: پاسخ نداد.");
   const orr = seg("openrouter-tts"); if (orr) out.push(/402|credit/i.test(orr) ? "• OpenRouter: اعتبار کافی ندارد." : "• OpenRouter: پاسخ نداد.");
