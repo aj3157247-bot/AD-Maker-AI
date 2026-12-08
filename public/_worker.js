@@ -1058,7 +1058,7 @@ async function tts(request, env) {
           const parts = [];
           let failed = false;
           for (let i = 0; i < chunks.length; i++) {
-            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, chunks[i], language, typeof role === 'string' ? role : '');
+            const result = await elevenLabsTTSWithRetry(env.ELEVENLABS_API_KEY, voice, model.id, chunks[i], language, typeof role === 'string' ? role : '', b.fmt === 'pcm' ? 'pcm' : 'mp3');
             if (!result.ok) {
               lastError = result;
               failed = true;
@@ -1070,7 +1070,7 @@ async function tts(request, env) {
             return json({
               audio: parts.length === 1 ? parts[0] : null,
               audioParts: parts.length > 1 ? parts : undefined,
-              mime: 'audio/mpeg',
+              mime: b.fmt === 'pcm' ? 'audio/L16;rate=24000' : 'audio/mpeg',
               fallback: false,
               provider: 'elevenlabs',
               model: model.id,
@@ -1239,10 +1239,10 @@ async function cloudflareTtsFallback(ai, text, language) {
   }
 }
 
-async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language, role = '') {
+async function elevenLabsTTSWithRetry(apiKey, voice, model, text, language, role = '', fmt = 'mp3') {
   let last = null;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const result = await elevenLabsTTS(apiKey, voice, model, text, language, role);
+    const result = await elevenLabsTTS(apiKey, voice, model, text, language, role, fmt);
     if (result.ok) return result;
     last = result;
     if (![408, 429, 500, 502, 503, 504].includes(result.status) || attempt === 1) break;
@@ -1294,7 +1294,7 @@ const ROLE_VOICE_SETTINGS = {
   girl: { stability: 0.3, similarity_boost: 0.8, style: 0.52 },
   child: { stability: 0.26, similarity_boost: 0.78, style: 0.58 }
 };
-async function elevenLabsTTS(apiKey, voice, model, text, language, role = '') {
+async function elevenLabsTTS(apiKey, voice, model, text, language, role = '', fmt = 'mp3') {
   try {
     const languageCode = { en:"en", ar:"ar", tr:"tr", ur:"ur", hi:"hi", fa:"fa", ps:"ps", ru:"ru", es:"es", fr:"fr", de:"de", id:"id", uz:"uz" }[language] || null;
     const body = {
@@ -1309,12 +1309,12 @@ async function elevenLabsTTS(apiKey, voice, model, text, language, role = '') {
     const timer = setTimeout(() => controller.abort(), 22000);
     let r;
     try {
-      r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3_44100_128`, {
+      r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}?output_format=${fmt === 'pcm' ? 'pcm_24000' : 'mp3_44100_128'}`, {
         method: 'POST',
         headers: {
           'xi-api-key': apiKey,
           'Content-Type': 'application/json',
-          'Accept': 'audio/mpeg'
+          'Accept': fmt === 'pcm' ? 'application/octet-stream' : 'audio/mpeg'
         },
         body: JSON.stringify(body),
         signal: controller.signal
