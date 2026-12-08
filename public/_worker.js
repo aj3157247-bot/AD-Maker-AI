@@ -1157,7 +1157,7 @@ async function tts(request, env) {
 
 // ================= Edge TTS (free Microsoft neural voices over WebSocket) =================
 const EDGE_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
-const EDGE_CHROMIUM = '130.0.2849.68';
+const EDGE_CHROMIUM = '143.0.3650.75';
 const EDGE_WSS = 'https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
 // [female, male, xml:lang]
 const EDGE_VOICES = {
@@ -1202,6 +1202,7 @@ async function edgeSynthChunk(chunk, voice, lang, pitchHz, ratePct) {
       Upgrade: 'websocket',
       Pragma: 'no-cache',
       'Cache-Control': 'no-cache',
+      Cookie: `muid=${[...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase()};`,
       Origin: 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
       'User-Agent': `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${EDGE_CHROMIUM.split('.')[0]}.0.0.0 Safari/537.36 Edg/${EDGE_CHROMIUM.split('.')[0]}.0.0.0`,
       'Accept-Language': 'en-US,en;q=0.9'
@@ -1245,7 +1246,8 @@ async function edgeSynthChunk(chunk, voice, lang, pitchHz, ratePct) {
         }
       } catch (e) { finish(e); }
     });
-    const stamp = new Date().toUTCString().replace('GMT', 'GMT+0000 (Coordinated Universal Time)');
+    const _d = new Date();
+    const stamp = `${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][_d.getUTCDay()]} ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][_d.getUTCMonth()]} ${String(_d.getUTCDate()).padStart(2,'0')} ${_d.getUTCFullYear()} ${_d.toISOString().slice(11,19)} GMT+0000 (Coordinated Universal Time)`;
     const reqId = crypto.randomUUID().replace(/-/g, '');
     ws.send(`X-Timestamp:${stamp}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n` +
       `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`);
