@@ -1046,6 +1046,9 @@ async function tts(request, env) {
       const r = await edgeTtsSynthesize(text, language, String(b.role || '').toLowerCase(), Number(b.slot || 0));
       if (r.ok) return json(r.data);
       errors.push({ provider: 'edge-tts', status: r.status || 502, code: r.code || 'edge_tts_failed', detail: r.detail || '' });
+      const g = await googleTranslateTts(text, language);
+      if (g.ok) return json(g.data);
+      errors.push({ provider: 'google-tts', status: g.status || 502, code: g.code || 'google_tts_failed', detail: g.detail || '' });
       return null;
     };
     if (edgeFirst) { const hit = await runEdge(); if (hit) return hit; }
@@ -1193,18 +1196,19 @@ function edgeEscapeXml(t) {
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
-async function edgeSynthChunk(chunk, voice, lang, pitchHz, ratePct) {
+async function edgeSynthChunk(chunk, voice, lang, pitchHz, ratePct, variant = 0) {
+  const ver = variant % 2 === 0 ? EDGE_CHROMIUM : '130.0.2849.68', major = ver.split('.')[0];
   const sec = await edgeSecMsGec();
   const conn = crypto.randomUUID().replace(/-/g, '');
-  const url = `${EDGE_WSS}?TrustedClientToken=${EDGE_TOKEN}&Sec-MS-GEC=${sec}&Sec-MS-GEC-Version=1-${EDGE_CHROMIUM}&ConnectionId=${conn}`;
+  const url = `${EDGE_WSS}?TrustedClientToken=${EDGE_TOKEN}&Sec-MS-GEC=${sec}&Sec-MS-GEC-Version=1-${ver}&ConnectionId=${conn}`;
   const resp = await fetch(url, {
     headers: {
+      ...(variant % 2 === 0 ? { Cookie: `muid=${[...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase()};` } : {}),
       Upgrade: 'websocket',
       Pragma: 'no-cache',
       'Cache-Control': 'no-cache',
-      Cookie: `muid=${[...crypto.getRandomValues(new Uint8Array(16))].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase()};`,
       Origin: 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
-      'User-Agent': `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${EDGE_CHROMIUM.split('.')[0]}.0.0.0 Safari/537.36 Edg/${EDGE_CHROMIUM.split('.')[0]}.0.0.0`,
+      'User-Agent': `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36 Edg/${major}.0.0.0`,
       'Accept-Language': 'en-US,en;q=0.9'
     }
   });
@@ -1212,7 +1216,8 @@ async function edgeSynthChunk(chunk, voice, lang, pitchHz, ratePct) {
   if (!ws) {
     const d = resp.headers.get('date');
     if (resp.status === 403 && d) { const t = Date.parse(d); if (t) EDGE_CLOCK_SKEW = (t - Date.now()) / 1000; }
-    const e = new Error(`edge_ws_rejected_${resp.status}`); e.status = resp.status; throw e;
+    let body = ''; try { body = (await resp.text()).replace(/\s+/g, ' ').slice(0, 60); } catch (_) {}
+    const e = new Error(`edge_ws_rejected_${resp.status} v${variant}${body ? ' ' + body : ''}${resp.headers.get('server') ? ' srv=' + resp.headers.get('server') : ''}`); e.status = resp.status; throw e;
   }
   ws.accept();
   return await new Promise((resolve, reject) => {
@@ -1271,7 +1276,7 @@ async function edgeTtsSynthesize(text, language, role, slot = 0) {
     for (const chunk of chunks) {
       let lastErr = null, got = null;
       for (let attempt = 0; attempt < 3 && !got; attempt++) {
-        try { got = await edgeSynthChunk(chunk, voice, v[2], pitch, r0); }
+        try { got = await edgeSynthChunk(chunk, voice, v[2], pitch, r0, attempt); }
         catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 400 * (attempt + 1))); }
       }
       if (!got) return { ok: false, status: lastErr?.status || 502, code: 'edge_tts_failed', detail: String(lastErr?.message || lastErr) };
@@ -1291,6 +1296,35 @@ async function edgeTtsSynthesize(text, language, role, slot = 0) {
   } catch (e) {
     return { ok: false, status: 503, code: 'edge_tts_exception', detail: String(e?.message || e) };
   }
+}
+
+
+// ================= Google Translate TTS (free, unofficial, single voice) =================
+async function googleTranslateTts(text, language) {
+  try {
+    const lang = ({ fa: 'fa', ps: 'ps', en: 'en', ar: 'ar', tr: 'tr', ur: 'ur', hi: 'hi', ru: 'ru', es: 'es', fr: 'fr', de: 'de', id: 'id', uz: 'uz' })[language] || 'en';
+    const chunks = splitTtsText(text, 180);
+    if (chunks.length > 40) return { ok: false, status: 413, code: 'google_tts_too_long', detail: 'متن برای این مسیر بیش از حد بلند است.' };
+    const parts = new Array(chunks.length);
+    let failed = null, next = 0;
+    const run = async () => {
+      while (next < chunks.length && !failed) {
+        const i = next++;
+        let ok = false;
+        for (let a = 0; a < 2 && !ok; a++) {
+          const r = await fetch(`https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang}&q=${encodeURIComponent(chunks[i])}`, {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', Referer: 'https://translate.google.com/' }
+          });
+          if (r.ok) { const buf = await r.arrayBuffer(); if (buf.byteLength > 200) { parts[i] = arrayBufferToBase64(buf); ok = true; } }
+          else if (a === 1) failed = { status: r.status };
+        }
+        if (!ok && !failed) failed = { status: 502 };
+      }
+    };
+    await Promise.all([run(), run(), run()]);
+    if (failed || parts.some(x => !x)) return { ok: false, status: failed?.status || 502, code: 'google_tts_failed', detail: `HTTP ${failed?.status || 502}` };
+    return { ok: true, data: { audio: parts.length === 1 ? parts[0] : null, audioParts: parts.length > 1 ? parts : undefined, mime: 'audio/mpeg', fallback: true, provider: 'google-tts', model: 'translate-tts', chunks: parts.length, characters: text.length } };
+  } catch (e) { return { ok: false, status: 503, code: 'google_tts_exception', detail: String(e?.message || e) }; }
 }
 
 let CF_TTS_DEAD = false;
