@@ -414,6 +414,30 @@ function updateScriptMeta(script, source) {
   $("#scriptSource").textContent = `منبع: ${sourceLabel}`;
 }
 
+// raw 16-bit PCM -> WAV (always decodable, independent of the device's MP3 decoder)
+function pcm16ToWav(bytes, rate = 24000, channels = 1) {
+  const h = new DataView(new ArrayBuffer(44)), w4 = (o, s) => { for (let i = 0; i < 4; i++) h.setUint8(o + i, s.charCodeAt(i)); };
+  w4(0, "RIFF"); h.setUint32(4, 36 + bytes.length, true); w4(8, "WAVE"); w4(12, "fmt "); h.setUint32(16, 16, true); h.setUint16(20, 1, true); h.setUint16(22, channels, true);
+  h.setUint32(24, rate, true); h.setUint32(28, rate * channels * 2, true); h.setUint16(32, channels * 2, true); h.setUint16(34, 16, true); w4(36, "data"); h.setUint32(40, bytes.length, true);
+  return new Blob([h.buffer, bytes], { type: "audio/wav" });
+}
+function audioBlobFrom(b64, mime) {
+  if (/L16|pcm/i.test(mime || "")) { const bin = atob(b64), a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return pcm16ToWav(a, Number(/rate=(\d+)/.exec(mime)?.[1]) || 24000); }
+  return base64ToBlob(b64, mime);
+}
+let _decCtx = null;
+// decodeAudioData that survives leading junk bytes; throws a clear error otherwise
+async function decodeAudioSafe(ab) {
+  const AC = window.AudioContext || window.webkitAudioContext; _decCtx = _decCtx || new AC();
+  const tryDecode = buf => _decCtx.decodeAudioData(buf.slice(0));
+  try { return await tryDecode(ab); } catch (e1) {
+    const u = new Uint8Array(ab); let s = -1;
+    for (let i = 0; i < Math.min(u.length - 2, 4096); i++) if ((u[i] === 0xFF && (u[i + 1] & 0xE0) === 0xE0) || (u[i] === 0x49 && u[i + 1] === 0x44 && u[i + 2] === 0x33)) { s = i; break; }
+    if (s > 0) { try { return await tryDecode(u.slice(s).buffer); } catch (_) { /* fall through */ } }
+    throw new Error("فایل صوتی دریافتی قابل خواندن نبود.");
+  }
+}
+
 function base64ToBlob(b64, mime) {
   const bin = atob(b64); const a = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
@@ -2018,7 +2042,7 @@ async function mergeAudioParts(parts, mime = "audio/mpeg") {
   try {
     const decoded = [];
     for (const part of parts) {
-      const blob = base64ToBlob(part, mime);
+      const blob = audioBlobFrom(part, mime);
       const buffer = await blob.arrayBuffer();
       decoded.push(await ctx.decodeAudioData(buffer.slice(0)));
     }
@@ -2183,11 +2207,12 @@ function showCast(story, results) {
   box.hidden = false;
 }
 async function fetchLineAudio(text, role, extra = {}) {
-  const j = await api("/api/tts", { text, language: state.language, role, emotion: extra.emotion || "neutral", slot: extra.slot || 0, name: extra.name || "", trait: extra.trait || "", seed: extra.seed || 0 }, 90000);
+  const j = await api("/api/tts", { text, language: state.language, role, emotion: extra.emotion || "neutral", slot: extra.slot || 0, name: extra.name || "", trait: extra.trait || "", seed: extra.seed || 0, fmt: extra.fmt || "mp3" }, 90000);
   let blob = null;
-  if (j.audio) blob = base64ToBlob(j.audio, j.mime || "audio/mpeg");
+  if (j.audio) blob = audioBlobFrom(j.audio, j.mime || "audio/mpeg");
   else if (j.audioParts?.length) blob = await mergeAudioParts(j.audioParts, j.mime || "audio/mpeg");
   if (!blob?.size) throw new Error(j?.detail || "صدای این دیالوگ ساخته نشد.");
+  await decodeAudioSafe(await blob.arrayBuffer()); // a line that cannot be decoded must fail HERE so it is retried, not later in the mix
   return { blob, provider: j.provider || "", voice: j.voice || "" };
 }
 
@@ -2204,8 +2229,8 @@ async function synthesizeStoryVoices(story) {
     while (next < lines.length && !fatal) {
       const i = next++, l = lines[i], c = charOf(l.who);
       let res = null, err = null;
-      for (let a = 0; a < 2 && !res; a++) {
-        try { res = await fetchLineAudio(l.text, voiceRole(c), { emotion: l.emotion, slot: slotOf(c), name: c.name, trait: c.trait, seed: strHash(c.id + c.name) }); } catch (e) { err = e; await wait(900); }
+      for (let a = 0; a < 3 && !res; a++) {
+        try { res = await fetchLineAudio(l.text, voiceRole(c), { emotion: l.emotion, slot: slotOf(c), name: c.name, trait: c.trait, seed: strHash(c.id + c.name), fmt: a >= 1 ? "pcm" : "mp3" }); } catch (e) { err = e; if (a === 0) log(`صدای یک دیالوگ قابل خواندن نبود؛ با فرمت دیگر دوباره ساخته می‌شود.`, "info"); await wait(700); }
       }
       if (!res) { fatal = err || new Error("ساخت صدا ناموفق بود."); return; }
       out[i] = { ...res, role: voiceRole(c), charId: c.id, emotion: l.emotion, slot: slotOf(c), trait: c.trait || "" };
@@ -2236,7 +2261,7 @@ async function mixStoryAudio(story, results) {
   const ctx = new AC();
   try {
     const bufs = [];
-    for (const r of results) bufs.push(await ctx.decodeAudioData(await r.blob.arrayBuffer()));
+    for (const r of results) bufs.push(await decodeAudioSafe(await r.blob.arrayBuffer()));
     // small pitch/pace offset so two characters of one type never sound identical
     const OFFS = [0, 0.045, -0.04, 0.08];
     const rates = results.map(r => roleRate(r.role, r.provider) * (EMO_RATE[r.emotion] || 1) * traitRate(r.trait) * (1 + (OFFS[r.slot % OFFS.length] || 0)));
