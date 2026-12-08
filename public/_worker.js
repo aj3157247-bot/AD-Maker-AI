@@ -1043,7 +1043,7 @@ async function tts(request, env) {
     const edgeEnabled = env.EDGE_TTS_DISABLED !== '1';
     const edgeFirst = edgeEnabled && String(env.TTS_PRIORITY || '').toLowerCase() !== 'paid';
     const runEdge = async () => {
-      const r = await edgeTtsSynthesize(text, language, String(b.role || '').toLowerCase(), Number(b.slot || 0));
+      const r = await edgeTtsSynthesize(text, language, String(b.role || '').toLowerCase(), Number(b.slot || 0), env);
       if (r.ok) return json(r.data);
       errors.push({ provider: 'edge-tts', status: r.status || 502, code: r.code || 'edge_tts_failed', detail: r.detail || '' });
       const g = await googleTranslateTts(text, language);
@@ -1263,7 +1263,7 @@ async function edgeSynthChunk(chunk, voice, lang, pitchHz, ratePct, variant = 0)
   });
 }
 
-async function edgeTtsSynthesize(text, language, role, slot = 0) {
+async function edgeTtsSynthesize(text, language, role, slot = 0, env = {}) {
   try {
     const v = EDGE_VOICES[language] || EDGE_VOICES.en;
     const base = ({ grandpa: 'grandpa', grandma: 'grandma', teenboy: 'teenboy', teengirl: 'teengirl' })[role] || role;
@@ -1275,9 +1275,28 @@ async function edgeTtsSynthesize(text, language, role, slot = 0) {
     const audioParts = [];
     for (const chunk of chunks) {
       let lastErr = null, got = null;
-      for (let attempt = 0; attempt < 3 && !got; attempt++) {
-        try { got = await edgeSynthChunk(chunk, voice, v[2], pitch, r0, attempt); }
-        catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 400 * (attempt + 1))); }
+      if (env.EDGE_TTS_PROXY_URL) {
+        // Direct Worker -> Microsoft connections can be rejected (403), so a small
+        // proxy running elsewhere (see edge-tts-proxy/) can do the Edge TTS call.
+        for (let attempt = 0; attempt < 2 && !got; attempt++) {
+          try {
+            const pr = await fetch(String(env.EDGE_TTS_PROXY_URL).replace(/\/+$/, '') + '/tts', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', ...(env.EDGE_TTS_PROXY_KEY ? { Authorization: `Bearer ${env.EDGE_TTS_PROXY_KEY}` } : {}) },
+              body: JSON.stringify({ text: chunk, voice, pitch: Math.round(pitch), rate: Math.round(r0) }),
+              signal: AbortSignal.timeout(70000)
+            });
+            if (!pr.ok) throw Object.assign(new Error(`edge_proxy_http_${pr.status}`), { status: pr.status });
+            const buf = new Uint8Array(await pr.arrayBuffer());
+            if (buf.length < 200) throw new Error('edge_proxy_empty_audio');
+            got = [buf];
+          } catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 500)); }
+        }
+      } else {
+        for (let attempt = 0; attempt < 3 && !got; attempt++) {
+          try { got = await edgeSynthChunk(chunk, voice, v[2], pitch, r0, attempt); }
+          catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 400 * (attempt + 1))); }
+        }
       }
       if (!got) return { ok: false, status: lastErr?.status || 502, code: 'edge_tts_failed', detail: String(lastErr?.message || lastErr) };
       let total = 0; got.forEach(x => total += x.length);
@@ -1312,7 +1331,8 @@ async function googleTranslateTts(text, language) {
         const i = next++;
         let ok = false;
         for (let a = 0; a < 2 && !ok; a++) {
-          const r = await fetch(`https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${lang}&q=${encodeURIComponent(chunks[i])}`, {
+          const client = a === 0 ? 'tw-ob' : 'gtx';
+          const r = await fetch(`https://translate.google.com/translate_tts?ie=UTF-8&client=${client}&tl=${lang}&total=1&idx=0&textlen=${chunks[i].length}&q=${encodeURIComponent(chunks[i])}`, {
             headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36', Referer: 'https://translate.google.com/' }
           });
           if (r.ok) { const buf = await r.arrayBuffer(); if (buf.byteLength > 200) { parts[i] = arrayBufferToBase64(buf); ok = true; } }
