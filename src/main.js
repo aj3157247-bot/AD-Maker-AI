@@ -438,6 +438,11 @@ async function decodeAudioSafe(ab) {
   }
 }
 
+// persistent cache of generated voice lines: re-rendering or retrying never spends TTS credits twice
+const ttsDB = (() => { let p; return () => p || (p = new Promise((res, rej) => { const r = indexedDB.open("admaker-tts", 1); r.onupgradeneeded = () => r.result.createObjectStore("a"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); })); })();
+async function ttsCacheGet(k) { try { const db = await ttsDB(); return await new Promise(res => { const q = db.transaction("a").objectStore("a").get(k); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch (_) { return null; } }
+async function ttsCachePut(k, v) { try { const db = await ttsDB(); await new Promise(res => { const t = db.transaction("a", "readwrite"); t.objectStore("a").put(v, k); t.oncomplete = t.onerror = t.onabort = () => res(); }); } catch (_) { /* private mode */ } }
+
 function base64ToBlob(b64, mime) {
   const bin = atob(b64); const a = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
@@ -2207,12 +2212,16 @@ function showCast(story, results) {
   box.hidden = false;
 }
 async function fetchLineAudio(text, role, extra = {}) {
+  const ck = JSON.stringify([state.language, role, extra.emotion || "neutral", extra.slot || 0, extra.seed || 0, text]);
+  const hit = await ttsCacheGet(ck);
+  if (hit?.blob?.size) { try { await decodeAudioSafe(await hit.blob.arrayBuffer()); return { blob: hit.blob, provider: hit.provider, voice: hit.voice, cached: true }; } catch (_) { /* stale entry: fetch again */ } }
   const j = await api("/api/tts", { text, language: state.language, role, emotion: extra.emotion || "neutral", slot: extra.slot || 0, name: extra.name || "", trait: extra.trait || "", seed: extra.seed || 0, fmt: extra.fmt || "mp3" }, 90000);
   let blob = null;
   if (j.audio) blob = audioBlobFrom(j.audio, j.mime || "audio/mpeg");
   else if (j.audioParts?.length) blob = await mergeAudioParts(j.audioParts, j.mime || "audio/mpeg");
   if (!blob?.size) throw new Error(j?.detail || "صدای این دیالوگ ساخته نشد.");
   await decodeAudioSafe(await blob.arrayBuffer()); // a line that cannot be decoded must fail HERE so it is retried, not later in the mix
+  if (/eleven|openai/i.test(j.provider || "")) ttsCachePut(ck, { blob, provider: j.provider || "", voice: j.voice || "", t: Date.now() });
   return { blob, provider: j.provider || "", voice: j.voice || "" };
 }
 
@@ -3212,8 +3221,22 @@ function fileToDataUrl(file) {
   });
 }
 
+// turns the long provider dump into a short Persian explanation with the way out
+function ttsFailureSummary(raw) {
+  if (!/(elevenlabs|gemini-tts|openrouter-tts|cloudflare-tts|openai-tts)\s*:/i.test(raw) && !/سرویس گویندگی/.test(raw)) return null;
+  const out = [], seg = n => (new RegExp(n + "\\s*:([^|]*)", "i").exec(raw) || [, ""])[1];
+  const el = seg("elevenlabs"); if (/quota|credits|401|402|429/i.test(el)) { const mm = /You have (\d+) credits remaining, while (\d+) credits are required/i.exec(el); out.push(`• ElevenLabs: اعتبار تمام شده${mm ? ` (${mm[1]} اعتبار مانده، ${mm[2]} لازم است)` : ""}.`); } else if (el) out.push("• ElevenLabs: پاسخ نداد.");
+  const ge = seg("gemini-tts"); if (ge) out.push(/429|rate/i.test(ge) ? "• Gemini: سقف رایگان امروز پر شده است." : "• Gemini: پاسخ نداد.");
+  const orr = seg("openrouter-tts"); if (orr) out.push(/402|credit/i.test(orr) ? "• OpenRouter: اعتبار کافی ندارد." : "• OpenRouter: پاسخ نداد.");
+  const cf = seg("cloudflare-tts"); if (cf) out.push(/410|deprecat/i.test(cf) ? "• Cloudflare: مدل صدای آن بازنشسته شده است." : "• Cloudflare: پاسخ نداد.");
+  const oa = seg("openai-tts"); if (oa) out.push(/401|402|429|quota|billing/i.test(oa) ? "• OpenAI: کلید یا اعتبار مشکل دارد." : "• OpenAI: پاسخ نداد.");
+  out.push("راه‌حل: اعتبار ElevenLabs را شارژ کن، یا در تنظیمات Cloudflare متغیر OPENAI_API_KEY را اضافه کن (ارزان و فارسی‌خوان). صداهای ساخته‌شده ذخیره می‌شوند و دوباره هزینه نمی‌شوند.");
+  return out.join("\n");
+}
+
 function friendlyRenderError(error) {
   const raw = error?.message ? String(error.message) : String(error || "");
+  const tts = ttsFailureSummary(raw); if (tts) return tts;
   if (!raw || raw === "[object Event]") return "یکی از فایل‌ها قابل رمزگشایی یا تبدیل نبود. برنامه JPG/PNG/WEBP/HEIC و ویدئوهای رایج را پشتیبانی می‌کند؛ برای فرمت ناشناخته دوباره تلاش کن.";
   if (/decodeAudioData|EncodingError|DataCloneError/i.test(raw)) return "فایل صوتی قابل خواندن نیست. موسیقی را به MP3 یا WAV تبدیل کن و دوباره امتحان کن.";
   if (/MediaRecorder|captureStream/i.test(raw)) return "مرورگر نتوانست ویدئو را ضبط کند. آخرین نسخه Chrome را امتحان کن.";
