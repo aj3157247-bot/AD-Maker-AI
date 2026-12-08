@@ -3229,8 +3229,15 @@ function ttsFailureSummary(raw) {
   const ge = seg("gemini-tts"); if (ge) out.push(/429|rate/i.test(ge) ? "• Gemini: سقف رایگان امروز پر شده است." : "• Gemini: پاسخ نداد.");
   const orr = seg("openrouter-tts"); if (orr) out.push(/402|credit/i.test(orr) ? "• OpenRouter: اعتبار کافی ندارد." : "• OpenRouter: پاسخ نداد.");
   const cf = seg("cloudflare-tts"); if (cf) out.push(/410|deprecat/i.test(cf) ? "• Cloudflare: مدل صدای آن بازنشسته شده است." : "• Cloudflare: پاسخ نداد.");
-  const oa = seg("openai-tts"); if (oa) out.push(/401|402|429|quota|billing/i.test(oa) ? "• OpenAI: کلید یا اعتبار مشکل دارد." : "• OpenAI: پاسخ نداد.");
-  out.push("راه‌حل: اعتبار ElevenLabs را شارژ کن، یا در تنظیمات Cloudflare متغیر OPENAI_API_KEY را اضافه کن (ارزان و فارسی‌خوان). صداهای ساخته‌شده ذخیره می‌شوند و دوباره هزینه نمی‌شوند.");
+  const oa = seg("openai-tts");
+  if (oa) {
+    if (/insufficient_quota|exceeded your current quota|billing/i.test(oa)) out.push("• OpenAI: کلید درست است ولی اعتبار API صفر است. اشتراک ChatGPT جدا حساب می‌شود؛ باید در platform.openai.com بخش Billing اعتبار اضافه شود.");
+    else if (/invalid_api_key|incorrect api key|\b401\b/i.test(oa)) out.push("• OpenAI: کلید اشتباه است (احتمالاً ناقص یا با فاصله‌ی اضافه کپی شده).");
+    else if (/unsupported_country|region|territory|\b403\b/i.test(oa)) out.push("• OpenAI: درخواست از این منطقه یا حساب پذیرفته نشد (۴۰۳).");
+    else if (/rate_limit|\b429\b/i.test(oa)) out.push("• OpenAI: محدودیت تعداد درخواست؛ چند دقیقه بعد دوباره امتحان کن.");
+    else out.push(`• OpenAI: ${oa.trim().slice(0, 90)}`);
+  }
+  out.push("برای ساخت صدا حداقل یکی از این سرویس‌ها باید اعتبار فعال داشته باشد. صداهای ساخته‌شده ذخیره می‌شوند و دوباره هزینه نمی‌شوند.");
   return out.join("\n");
 }
 
