@@ -3,7 +3,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname.startsWith("/api/") && url.pathname !== "/api/health") { const blocked = apiGuard(request, url, env); if (blocked) return blocked; }
     if (url.pathname === "/api/health") {
-      return json({ ok: true, service: "AD Maker AI", version: "5.0.0", imageAIConfigured: Boolean(env.AI || env.GEMINI_API_KEY), openrouterConfigured: Boolean(env.OPENROUTER_API_KEY), groqConfigured: Boolean(env.GROQ_API_KEY), elevenlabsConfigured: Boolean(env.ELEVENLABS_API_KEY), geminiConfigured: Boolean(env.GEMINI_API_KEY), cloudflareAIConfigured: Boolean(env.AI) });
+      return json({ ok: true, service: "AD Maker AI", version: "5.0.0", imageAIConfigured: Boolean(env.AI || env.GEMINI_API_KEY), openrouterConfigured: Boolean(env.OPENROUTER_API_KEY), groqConfigured: Boolean(env.GROQ_API_KEY), elevenlabsConfigured: Boolean(env.ELEVENLABS_API_KEY), edgeTtsEnabled: env.EDGE_TTS_DISABLED !== "1", geminiConfigured: Boolean(env.GEMINI_API_KEY), cloudflareAIConfigured: Boolean(env.AI) });
     }
     if (url.pathname === "/api/generate-script" && request.method === "POST") return generateScript(request, env);
     if (url.pathname === "/api/ai/work-pool" && request.method === "POST") return aiWorkPool(request, env, ctx);
@@ -1037,7 +1037,20 @@ async function tts(request, env) {
     const language = String(b.language || 'en').toLowerCase();
     const errors = [];
 
-    // 1) ElevenLabs remains the primary voice provider.
+    // 0) Edge TTS: free, no credits, no daily cap. Tried FIRST by default so long
+    // scripts never burn paid quota. Set TTS_PRIORITY=paid to try it LAST instead,
+    // or EDGE_TTS_DISABLED=1 to switch it off.
+    const edgeEnabled = env.EDGE_TTS_DISABLED !== '1';
+    const edgeFirst = edgeEnabled && String(env.TTS_PRIORITY || '').toLowerCase() !== 'paid';
+    const runEdge = async () => {
+      const r = await edgeTtsSynthesize(text, language, String(b.role || '').toLowerCase(), Number(b.slot || 0));
+      if (r.ok) return json(r.data);
+      errors.push({ provider: 'edge-tts', status: r.status || 502, code: r.code || 'edge_tts_failed', detail: r.detail || '' });
+      return null;
+    };
+    if (edgeFirst) { const hit = await runEdge(); if (hit) return hit; }
+
+    // 1) ElevenLabs
     if (env.ELEVENLABS_API_KEY) {
       const v3Only = language === 'fa' || language === 'ps';
       const models = v3Only
@@ -1123,6 +1136,8 @@ async function tts(request, env) {
       errors.push({ provider: 'cloudflare-tts', status: result.status || 502, code: result.code || 'cloudflare_tts_failed', detail: result.detail || '' });
     }
 
+    if (edgeEnabled && !edgeFirst) { const hit = await runEdge(); if (hit) return hit; }
+
     const quota = errors.find(e => e.provider === 'elevenlabs' && [402, 429].includes(e.status));
     return json({
       audio: null,
@@ -1136,6 +1151,143 @@ async function tts(request, env) {
     }, 502);
   } catch (e) {
     return json({ audio: null, fallback: true, error: 'tts_server_error', detail: String(e?.message || e) }, 500);
+  }
+}
+
+
+// ================= Edge TTS (free Microsoft neural voices over WebSocket) =================
+const EDGE_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
+const EDGE_CHROMIUM = '130.0.2849.68';
+const EDGE_WSS = 'https://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
+// [female, male, xml:lang]
+const EDGE_VOICES = {
+  fa: ['fa-IR-DilaraNeural', 'fa-IR-FaridNeural', 'fa-IR'],
+  ps: ['ps-AF-LatifaNeural', 'ps-AF-GulNawazNeural', 'ps-AF'],
+  en: ['en-US-JennyNeural', 'en-US-GuyNeural', 'en-US'],
+  ar: ['ar-SA-ZariyahNeural', 'ar-SA-HamedNeural', 'ar-SA'],
+  tr: ['tr-TR-EmelNeural', 'tr-TR-AhmetNeural', 'tr-TR'],
+  ur: ['ur-PK-UzmaNeural', 'ur-PK-AsadNeural', 'ur-PK'],
+  hi: ['hi-IN-SwaraNeural', 'hi-IN-MadhurNeural', 'hi-IN'],
+  ru: ['ru-RU-SvetlanaNeural', 'ru-RU-DmitryNeural', 'ru-RU'],
+  es: ['es-ES-ElviraNeural', 'es-ES-AlvaroNeural', 'es-ES'],
+  fr: ['fr-FR-DeniseNeural', 'fr-FR-HenriNeural', 'fr-FR'],
+  de: ['de-DE-KatjaNeural', 'de-DE-ConradNeural', 'de-DE'],
+  id: ['id-ID-GadisNeural', 'id-ID-ArdiNeural', 'id-ID'],
+  uz: ['uz-UZ-MadinaNeural', 'uz-UZ-SardorNeural', 'uz-UZ']
+};
+const EDGE_MALE_ROLES = new Set(['man', 'boy', 'grandpa', 'teenboy']);
+// role -> [pitch Hz, rate %]
+const EDGE_ROLE_TUNE = { man: [0, 0], woman: [0, 0], boy: [14, 4], girl: [12, 4], child: [22, 8], grandpa: [-8, -10], grandma: [-5, -8], teenboy: [6, 2], teengirl: [6, 2] };
+let EDGE_CLOCK_SKEW = 0; // seconds; corrected from the server Date header on 403
+
+async function edgeSecMsGec() {
+  let ticks = Math.floor(Date.now() / 1000 + EDGE_CLOCK_SKEW) + 11644473600;
+  ticks -= ticks % 300;
+  const data = new TextEncoder().encode(`${BigInt(ticks) * 10000000n}${EDGE_TOKEN}`);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(hash)].map(x => x.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+function edgeEscapeXml(t) {
+  return String(t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+}
+
+async function edgeSynthChunk(chunk, voice, lang, pitchHz, ratePct) {
+  const sec = await edgeSecMsGec();
+  const conn = crypto.randomUUID().replace(/-/g, '');
+  const url = `${EDGE_WSS}?TrustedClientToken=${EDGE_TOKEN}&Sec-MS-GEC=${sec}&Sec-MS-GEC-Version=1-${EDGE_CHROMIUM}&ConnectionId=${conn}`;
+  const resp = await fetch(url, {
+    headers: {
+      Upgrade: 'websocket',
+      Pragma: 'no-cache',
+      'Cache-Control': 'no-cache',
+      Origin: 'chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold',
+      'User-Agent': `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${EDGE_CHROMIUM.split('.')[0]}.0.0.0 Safari/537.36 Edg/${EDGE_CHROMIUM.split('.')[0]}.0.0.0`,
+      'Accept-Language': 'en-US,en;q=0.9'
+    }
+  });
+  const ws = resp.webSocket;
+  if (!ws) {
+    const d = resp.headers.get('date');
+    if (resp.status === 403 && d) { const t = Date.parse(d); if (t) EDGE_CLOCK_SKEW = (t - Date.now()) / 1000; }
+    const e = new Error(`edge_ws_rejected_${resp.status}`); e.status = resp.status; throw e;
+  }
+  ws.accept();
+  return await new Promise((resolve, reject) => {
+    const parts = [];
+    let done = false;
+    const finish = (err) => {
+      if (done) return; done = true; clearTimeout(timer);
+      try { ws.close(1000, 'done'); } catch (_) {}
+      if (err) reject(err);
+      else if (!parts.length) reject(new Error('edge_no_audio'));
+      else resolve(parts);
+    };
+    const timer = setTimeout(() => finish(new Error('edge_timeout')), 30000);
+    ws.addEventListener('error', () => finish(new Error('edge_ws_error')));
+    ws.addEventListener('close', () => finish(null));
+    ws.addEventListener('message', async (ev) => {
+      try {
+        let data = ev.data;
+        if (typeof data === 'string') {
+          if (/Path:turn\.end/.test(data)) finish(null);
+          return;
+        }
+        if (data && typeof data.arrayBuffer === 'function') data = await data.arrayBuffer();
+        const buf = new Uint8Array(data);
+        if (buf.length < 2) return;
+        const headLen = (buf[0] << 8) | buf[1];
+        const head = new TextDecoder().decode(buf.subarray(2, 2 + headLen));
+        if (/Path:audio/.test(head)) {
+          const body = buf.subarray(2 + headLen);
+          if (body.length) parts.push(body.slice());
+        }
+      } catch (e) { finish(e); }
+    });
+    const stamp = new Date().toUTCString().replace('GMT', 'GMT+0000 (Coordinated Universal Time)');
+    const reqId = crypto.randomUUID().replace(/-/g, '');
+    ws.send(`X-Timestamp:${stamp}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n` +
+      `{"context":{"synthesis":{"audio":{"metadataoptions":{"sentenceBoundaryEnabled":"false","wordBoundaryEnabled":"false"},"outputFormat":"audio-24khz-48kbitrate-mono-mp3"}}}}\r\n`);
+    const sign = n => (n >= 0 ? '+' : '') + Math.round(n);
+    ws.send(`X-RequestId:${reqId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${stamp}Z\r\nPath:ssml\r\n\r\n` +
+      `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${lang}'><voice name='${voice}'>` +
+      `<prosody pitch='${sign(pitchHz)}Hz' rate='${sign(ratePct)}%' volume='+0%'>${edgeEscapeXml(chunk)}</prosody></voice></speak>`);
+  });
+}
+
+async function edgeTtsSynthesize(text, language, role, slot = 0) {
+  try {
+    const v = EDGE_VOICES[language] || EDGE_VOICES.en;
+    const base = ({ grandpa: 'grandpa', grandma: 'grandma', teenboy: 'teenboy', teengirl: 'teengirl' })[role] || role;
+    const voice = EDGE_MALE_ROLES.has(base) ? v[1] : v[0];
+    const [p0, r0] = EDGE_ROLE_TUNE[base] || [0, 0];
+    // a second character of the same type shares the voice but gets a different pitch
+    const pitch = p0 + (slot > 0 ? (slot % 2 ? 7 : -7) : 0);
+    const chunks = splitTtsText(text, 1500);
+    const audioParts = [];
+    for (const chunk of chunks) {
+      let lastErr = null, got = null;
+      for (let attempt = 0; attempt < 3 && !got; attempt++) {
+        try { got = await edgeSynthChunk(chunk, voice, v[2], pitch, r0); }
+        catch (e) { lastErr = e; await new Promise(r => setTimeout(r, 400 * (attempt + 1))); }
+      }
+      if (!got) return { ok: false, status: lastErr?.status || 502, code: 'edge_tts_failed', detail: String(lastErr?.message || lastErr) };
+      let total = 0; got.forEach(x => total += x.length);
+      const merged = new Uint8Array(total); let o = 0; got.forEach(x => { merged.set(x, o); o += x.length; });
+      audioParts.push(arrayBufferToBase64(merged.buffer));
+    }
+    return {
+      ok: true,
+      data: {
+        audio: audioParts.length === 1 ? audioParts[0] : null,
+        audioParts: audioParts.length > 1 ? audioParts : undefined,
+        mime: 'audio/mpeg', fallback: false, provider: 'edge-tts', model: 'edge-neural', voice,
+        chunks: audioParts.length, characters: text.length
+      }
+    };
+  } catch (e) {
+    return { ok: false, status: 503, code: 'edge_tts_exception', detail: String(e?.message || e) };
   }
 }
 
