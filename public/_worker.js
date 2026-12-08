@@ -1156,7 +1156,11 @@ async function openAiTtsFallback(env, text, language, role, rawRole, emotion) {
         const body = { model, voice, input: chunk, response_format: 'mp3', speed };
         if (model.startsWith('gpt-4o')) body.instructions = `Speak in ${langName}, naturally and expressively, as ${roleDesc} in a ${emotion || 'neutral'} mood. Clear pronunciation, conversational pace.`;
         const r = await fetch('https://api.openai.com/v1/audio/speech', { method: 'POST', headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-        if (!r.ok) { lastErr = { status: r.status, detail: (await r.text().catch(() => '')).slice(0, 200) }; failed = true; break; }
+        if (!r.ok) {
+          const raw = await r.text().catch(() => ''); let code = '', msg = raw.slice(0, 140);
+          try { const j = JSON.parse(raw); code = j?.error?.code || j?.error?.type || ''; msg = String(j?.error?.message || msg).slice(0, 120); } catch (_) {}
+          lastErr = { status: r.status, detail: `[${code || 'error'}] ${msg}` }; failed = true; break;
+        }
         parts.push(arrayBufferToBase64(await r.arrayBuffer()));
       }
       if (!failed && parts.length) return { ok: true, data: { audio: parts.length === 1 ? parts[0] : null, audioParts: parts.length > 1 ? parts : undefined, mime: 'audio/mpeg', fallback: true, provider: 'openai-tts', model, voice, chunks: parts.length, characters: text.length } };
